@@ -4,11 +4,11 @@
 
 ![彈珠周回助手首頁](docs/preview/home.png)
 
-## 快速開始
+## Windows x64 免安裝版
 
-1. 在 Windows 安裝 Python 3.12 或 uv，下載並解壓縮專案。
-2. 雙擊 **`Start.cmd`**，首次啟動會建立環境並下載依賴。
-3. 選 **播放兩場範例**，不用雷電或 ADB 即可試用。
+從 [GitHub Releases](https://github.com/Yuin0329/MS-Script/releases/latest) 下載 **Windows-x64.exe** 結尾的檔案，放到可寫入的資料夾後雙擊開啟。選「播放兩場範例」，不用安裝 Python 或雷電即可試用。
+
+從原始碼啟動時，請先安裝 Python 3.12 或 uv，再雙擊 `Start.cmd`。首次啟動會自動下載依賴。
 
 ## 連接雷電
 

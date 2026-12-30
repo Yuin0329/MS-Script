@@ -1,0 +1,85 @@
+name: Windows Release
+
+# 只有 main 新增或更新發行說明時才自動發布，平常提交不會建立版本。
+on:
+  push:
+    branches: [main]
+    paths: ['.github/releases/v*.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: 核對版本與發行說明
+        id: version
+        run: |
+          $tag = python -c "import tomllib; print('v' + tomllib.load(open('pyproject.toml','rb'))['project']['version'])"
+          if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw '無效版本' }
+          if (!(Test-Path -LiteralPath ".github/releases/$tag.md")) { throw '缺少發行說明' }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+      - name: 安裝已驗證的依賴
+        run: python -m pip install -c docs/requirements-tested.txt -e ".[dev]"
+      - name: 執行離線測試
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_SCALE_FACTOR: '1.5'
+        run: python -m pytest -q --tb=short
+      - name: 打包並驗證兩場示範
+        run: |
+          python -X utf8 scripts/release.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tag = '${{ steps.version.outputs.tag }}'
+          Copy-Item -LiteralPath ".github/releases/$tag.md" -Destination "dist/releases/$tag/notes.md"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: dist/releases/${{ steps.version.outputs.tag }}/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    # 只有這個工作可寫入 Release，不在這裡執行專案或安裝其依賴。
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: windows-x64
+      - name: 檢查雜湊並發布新版本
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS.txt
+          # 既有標籤或發行版不可覆蓋。
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" --silent; then
+            echo "標籤已存在 $TAG"
+            exit 1
+          fi
+          gh release create "$TAG" --repo "$GH_REPO" --target "$GITHUB_SHA" \
+            --title "彈珠周回助手 $TAG · Windows x64" --notes-file notes.md \
+            "MarbleAssistant-$TAG-Windows-x64.exe" SHA256SUMS.txt THIRD-PARTY.txt

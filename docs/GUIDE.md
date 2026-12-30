@@ -14,6 +14,10 @@
 
 ## 1　安裝與啟動
 
+**免安裝版**　在 [GitHub Releases](https://github.com/Yuin0329/MS-Script/releases/latest) 展開 Assets，下載檔名以 `Windows-x64.exe` 結尾的附件。將 EXE 放在自己可寫入的資料夾並雙擊，首次載入請稍候。程式會把紀錄和預設儲存位置放在 EXE 旁。升級時請保留原本的 `profiles/local/` 和 `runs/`。可用 `Get-FileHash` 比對同版的 `SHA256SUMS.txt`。
+
+**原始碼版**
+
 在可寫入的資料夾解壓縮專案。**雙擊 `Start.cmd`** 即可開啟。若已有 `.venv`，啟動器直接使用它。未建環境時會優先尋找已打包的程式，若兩者皆無，才嘗試以本機 Python 或 uv 建立環境並安裝一般依賴。首次下載套件需要網路。
 
 已有打包版可直接開啟 `dist\MarbleAssistant\MarbleAssistant.exe`。請保留同一資料夾下的相依檔案，並放在可寫入的位置。離線播放不需要安裝 ADB。
@@ -144,7 +148,9 @@ $adbPath = (Read-Host '請輸入 adb.exe 完整路徑').Trim('"')
 .\.venv\Scripts\python.exe -m ruff check src tests scripts
 ```
 
-打包需安裝 `dev` 依賴。在允許執行腳本的 PowerShell 執行 `.\scripts\build.ps1`，輸出至 `dist\MarbleAssistant\`。交付時複製整個資料夾。打包程式以執行檔所在資料夾作為本機資料位置。
+打包需安裝 `dev` 依賴。建立單檔發行版時，在 Windows x64 使用 `.\.venv\Scripts\python.exe -X utf8 scripts\release.py`。通過兩場示範後，EXE、校驗檔及第三方聲明會存入 `dist/releases/v版本號/`。為避免覆蓋同版發行檔，重建前請先將該版本資料夾移往備份位置。
+
+建立資料夾版時，在允許執行腳本的 PowerShell 執行 `.\scripts\build.ps1`，輸出至 `dist\MarbleAssistant\`。交付時複製整個資料夾。打包程式以執行檔所在資料夾作為本機資料位置。
 
 若本機限制執行 PowerShell 腳本，可用以下命令產生新版本。另建輸出目錄可避免覆蓋既有版本旁的個人設定與紀錄。
 

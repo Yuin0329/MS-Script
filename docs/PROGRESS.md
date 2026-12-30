@@ -14,6 +14,8 @@
 
 ## 2026-12-30　0.1.0
 
+Windows x64 單檔版由 [release.py](../scripts/release.py) 產生。發布前檢查離線示範的工作日誌、七筆模擬動作與場數上限，另附 SHA-256 和第三方聲明。
+
 原始碼、測試、示範設定、建置工具和圖示分別放在 `src/`、`tests/`、`profiles/demo/`、`scripts/` 與 `assets/`。[操作手冊](GUIDE.md)保留完整校準與排查步驟，[開發指引](../agent.md)說明離線測試及提交前檢查。
 
 P0 至 P4 已完成離線驗收。最新一輪 Qt 150% 離屏測試共 116 項通過，0 項失敗。Windows x64 打包版已啟動並完成兩場示範。詳細命令、場次紀錄、實機缺件見 [ACCEPTANCE.md](ACCEPTANCE.md)。
