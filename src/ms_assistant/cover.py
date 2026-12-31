@@ -29,7 +29,7 @@ class Cover(QWidget):
         try:
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
             w, h = self.width(), self.height()
-            paper, ink, marble = QColor(c.surface), QColor(c.text), QColor(c.illustration)
+            paper, ink, orb = QColor(c.surface), QColor(c.text), QColor(c.illustration)
             p.fillRect(self.rect(), paper)
             # 線條維持邏輯像素。格線以版心為基準，縮窄時保留圖號及主球。
             pitch = max(38, round(min(w, h) / 10))
@@ -73,7 +73,7 @@ class Cover(QWidget):
                 for x in range(-144, 145, 9):
                     if x * x + y * y < 144 * 144 and (x + 34) ** 2 + (y + 18) ** 2 > 154**2:
                         p.drawEllipse(center + QPointF(34 + x, 18 + y), 1.3, 1.3)
-            p.setBrush(marble)
+            p.setBrush(orb)
             p.drawEllipse(center, 147, 147)
             p.save()
             p.translate(center)

@@ -1,5 +1,11 @@
 # 驗收紀錄
 
+## 0.2.3　Monster Strike Assistant
+
+2027-01-01，Windows x64。100%、125%、150% 三種縮放各通過 149 項測試。Ruff 檢查與格式通過。重新核對十頁離線圖版的來源指紋，範例的辨識模板與操作範圍保持一致。
+
+本機依執行原則以 PowerShell 語法分析器檢查 `build.ps1`，使用手冊中的 PyInstaller 命令驗收資料夾版。單檔版與資料夾版均完成兩場示範、七筆模擬動作。檔案總管的產品名稱為 `Monster Strike Assistant`，原始檔名與各自 EXE 相符，產品版本均為 `0.2.3`。
+
 ## 0.2.2　連接模擬器
 
 2027-01-01，Windows x64。100%、125%、150% 三種縮放各通過 147 項測試，Ruff 檢查與格式通過。命令列與 Windows 單檔版均完成兩場示範、七筆模擬動作。
@@ -88,13 +94,13 @@ PyInstaller 6.22.3 已產生視窗版資料夾。環境的 PowerShell 執行原�
 
 ```powershell
 # 從專案根目錄執行。重複驗收請換用新的輸出資料夾。
-$assistantIcon = (Resolve-Path -LiteralPath 'assets\MarbleAssistant.ico').Path
-.\.venv\Scripts\python.exe -m PyInstaller --windowed --onedir --icon $assistantIcon --name MarbleAssistant --paths src --specpath build --distpath build\Verify scripts\launcher.py
-Start-Process -FilePath '.\build\Verify\MarbleAssistant\MarbleAssistant.exe' -ArgumentList '--smoke-test' -WindowStyle Hidden -Wait
-Get-Content -LiteralPath '.\build\Verify\MarbleAssistant\build-smoke.json' -Encoding UTF8
+$assistantIcon = (Resolve-Path -LiteralPath 'assets\MonsterStrikeAssistant.ico').Path
+.\.venv\Scripts\python.exe -m PyInstaller --windowed --onedir --icon $assistantIcon --name MonsterStrikeAssistant --paths src --specpath build --distpath build\Verify scripts\launcher.py
+Start-Process -FilePath '.\build\Verify\MonsterStrikeAssistant\MonsterStrikeAssistant.exe' -ArgumentList '--smoke-test' -WindowStyle Hidden -Wait
+Get-Content -LiteralPath '.\build\Verify\MonsterStrikeAssistant\build-smoke.json' -Encoding UTF8
 ```
 
-使用整理後的 `assets/MarbleAssistant.ico` 和 `scripts/launcher.py` 建置成功。封裝版離屏啟動後，透過首頁入口播放示範，返回碼 0，`build-smoke.json` 顯示 `ok=true`。工作紀錄最後狀態為 DONE、通關 2、原因「完成 2 / 2 場，已達上限」。未在第二台 Windows 電腦驗證。
+使用專案圖示和 `scripts/launcher.py` 建置成功。封裝版離屏啟動後，透過首頁入口播放示範，返回碼 0，`build-smoke.json` 顯示 `ok=true`。工作紀錄最後狀態為 DONE、通關 2、原因「完成 2 / 2 場，已達上限」。未在第二台 Windows 電腦驗證。
 
 ### 實機證據與待驗收項目
 

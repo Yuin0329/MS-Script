@@ -16,13 +16,13 @@
 
 ## 1　安裝與啟動
 
-**免安裝版**　將 `MarbleAssistant-v0.2.2-Windows-x64.exe` 放在可寫入的資料夾並雙擊，首次載入請稍候。程式會把紀錄和預設儲存位置放在 EXE 旁。升級時請保留原本的 `profiles/local/` 和 `runs/`。可用 `Get-FileHash` 比對同一版本的 `SHA256SUMS.txt`。
+**免安裝版**　將 `MonsterStrikeAssistant-v0.2.3-Windows-x64.exe` 放在可寫入的資料夾並雙擊，首次載入請稍候。程式會把紀錄和預設儲存位置放在 EXE 旁。升級時請保留原本的 `profiles/local/` 和 `runs/`。可用 `Get-FileHash` 比對同一版本的 `SHA256SUMS.txt`。
 
 **原始碼版**
 
 在可寫入的資料夾解壓縮專案。**雙擊 `Start.cmd`** 即可開啟。若已有 `.venv`，啟動器直接使用它。未建環境時會優先尋找已打包的程式，若兩者皆無，才嘗試以本機 Python 或 uv 建立環境並安裝一般依賴。首次下載套件需要網路。
 
-已有打包版可直接開啟 `dist\MarbleAssistant\MarbleAssistant.exe`。請保留同一資料夾下的相依檔案，並放在可寫入的位置。離線播放不需要安裝 ADB。
+已有打包版可直接開啟 `dist\MonsterStrikeAssistant\MonsterStrikeAssistant.exe`。請保留同一資料夾下的相依檔案，並放在可寫入的位置。離線播放不需要安裝 ADB。
 
 若要自行安裝或開發，請在專案資料夾開啟 PowerShell。建議使用 64 位元 Python 3.12，也支援 3.11 與 3.13。已有可用環境時略過第一行。
 
@@ -155,18 +155,21 @@ $adbPath = (Read-Host '請輸入 adb.exe 完整路徑').Trim('"')
 
 打包需安裝 `dev` 依賴。建立單檔發行版時，在 Windows x64 使用 `.\.venv\Scripts\python.exe -X utf8 scripts\release.py`。通過兩場示範後，EXE、校驗檔及第三方聲明會存入 `dist/releases/v版本號/`。為避免覆蓋同版發行檔，重建前請先將該版本資料夾移往備份位置。
 
-建立資料夾版時，在允許執行腳本的 PowerShell 執行 `.\scripts\build.ps1`，輸出至 `dist\MarbleAssistant\`。交付時複製整個資料夾。打包程式以執行檔所在資料夾作為本機資料位置。
+建立資料夾版時，在允許執行腳本的 PowerShell 執行 `.\scripts\build.ps1`，輸出至 `dist\MonsterStrikeAssistant\`。交付時複製整個資料夾。打包程式以執行檔所在資料夾作為本機資料位置。
 
 若本機限制執行 PowerShell 腳本，可用以下命令產生新版本。另建輸出目錄可避免覆蓋既有版本旁的個人設定與紀錄。
 
 ```powershell
 # 將版本放在獨立資料夾，再用離屏介面自動播放兩場檢查封裝。
 $releaseDir = Join-Path 'dist' (Get-Date -Format 'yyyyMMdd-HHmmss')
-$assistantIcon = (Resolve-Path -LiteralPath 'assets\MarbleAssistant.ico').Path
-.\.venv\Scripts\python.exe -m PyInstaller --windowed --onedir --icon $assistantIcon --name MarbleAssistant --paths src --specpath build --distpath $releaseDir scripts\launcher.py
-$releaseExe = Join-Path $releaseDir 'MarbleAssistant\MarbleAssistant.exe'
+$versionFile = Join-Path (New-Item -ItemType Directory -Path $releaseDir).FullName 'version.txt'
+$assistantName = & .\.venv\Scripts\python.exe -X utf8 scripts\release.py --onedir-info $versionFile
+if ($LASTEXITCODE -ne 0) { throw '無法準備版本資訊。' }
+$assistantIcon = (Resolve-Path -LiteralPath "assets\$assistantName.ico").Path
+.\.venv\Scripts\python.exe -m PyInstaller --windowed --onedir --icon $assistantIcon --version-file $versionFile --name $assistantName --paths src --specpath build --distpath $releaseDir scripts\launcher.py
+$releaseExe = Join-Path $releaseDir 'MonsterStrikeAssistant\MonsterStrikeAssistant.exe'
 Start-Process -FilePath $releaseExe -ArgumentList '--smoke-test' -WindowStyle Hidden -Wait
-Get-Content -Encoding UTF8 -LiteralPath (Join-Path $releaseDir 'MarbleAssistant\build-smoke.json')
+Get-Content -Encoding UTF8 -LiteralPath (Join-Path $releaseDir 'MonsterStrikeAssistant\build-smoke.json')
 ```
 
 本機測試環境使用 Python 3.12.15、NumPy 2.6.0、opencv-python-headless 4.14.0.94、PySide6-Essentials 6.12.1。開發工具為 pytest 9.2.0、pytest-qt 4.5.0、PyInstaller 6.22.3、Ruff 0.17.8。支援範圍見 [pyproject.toml](../pyproject.toml)。驗收結果與仍待實測的項目分別記在 [ACCEPTANCE.md](ACCEPTANCE.md)、[PROGRESS.md](PROGRESS.md)，版本變更見 [CHANGELOG.md](../CHANGELOG.md)。

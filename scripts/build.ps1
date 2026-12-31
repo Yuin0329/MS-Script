@@ -14,15 +14,19 @@ try {
     }
     # 先輸出至新目錄。重新建置時只更新封裝檔案，保留程式旁的關卡設定和本機紀錄。
     $assistantStage = Join-Path 'build' ([guid]::NewGuid().ToString('N'))
-    # PyInstaller 從 spec 所在位置尋找圖示，先轉成絕對路徑。
-    $assistantIcon = (Resolve-Path -LiteralPath 'assets\MarbleAssistant.ico').Path
-    & $assistantPython -m PyInstaller --windowed --onedir --icon $assistantIcon --name MarbleAssistant --paths src --specpath build --distpath $assistantStage scripts\launcher.py
+    # 兩種封裝共用產品資訊，並以絕對路徑指定圖示與版本檔。
+    $stagePath = (New-Item -ItemType Directory -Path $assistantStage).FullName
+    $versionFile = Join-Path $stagePath 'version.txt'
+    $assistantName = & $assistantPython -X utf8 scripts\release.py --onedir-info $versionFile
+    if ($LASTEXITCODE -ne 0) { throw '無法準備檔案版本資訊。' }
+    $assistantIcon = (Resolve-Path -LiteralPath "assets\$assistantName.ico").Path
+    & $assistantPython -m PyInstaller --windowed --onedir --icon $assistantIcon --version-file $versionFile --name $assistantName --paths src --specpath build --distpath $assistantStage scripts\launcher.py
     if ($LASTEXITCODE -ne 0) { throw 'PyInstaller 建置失敗。' }
-    $assistantBundle = Join-Path $assistantStage 'MarbleAssistant'
-    $assistantOutput = Join-Path $projectRoot 'dist\MarbleAssistant'
+    $assistantBundle = Join-Path $assistantStage $assistantName
+    $assistantOutput = Join-Path $projectRoot "dist\$assistantName"
     New-Item -ItemType Directory -Path $assistantOutput -Force | Out-Null
     Get-ChildItem -LiteralPath $assistantBundle -Force | Copy-Item -Destination $assistantOutput -Force -Recurse
-    Write-Host '已完成 dist\MarbleAssistant\MarbleAssistant.exe。移至其他電腦時請一併複製整個資料夾。'
+    Write-Host "已完成 dist\$assistantName\$assistantName.exe。移至其他電腦時請一併複製整個資料夾。"
 }
 finally {
     Pop-Location

@@ -191,7 +191,7 @@ def render(state: str) -> np.ndarray:
 
     # 操作字樣與頁首各自比對。保留清楚的次要行，以便使用者區分示範和實機。
     line((24, 554), (396, 554), _INK)
-    text("MARBLE STUDIES", (24, 576))
+    text("MONSTER STRIKE", (24, 576))
     text("420  x  720", (396, 576), right=True)
     block((24, 590), (396, 662), color)
     button_width = min(204, 22 * len(label))

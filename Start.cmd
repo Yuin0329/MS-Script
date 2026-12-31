@@ -5,8 +5,8 @@ for /f "tokens=2 delims=:" %%P in ('chcp') do set "MS_ORIGINAL_CP=%%P"
 chcp 65001 >nul
 rem 使用專案的獨立環境。路徑以雙引號包住，支援中文、空格、驚嘆號與錢字號。
 set "MS_PYTHON=.venv\Scripts\python.exe"
-set "MS_PACKED=dist\MarbleAssistant\MarbleAssistant.exe"
-if exist "MarbleAssistant.exe" set "MS_PACKED=MarbleAssistant.exe"
+set "MS_PACKED=dist\MonsterStrikeAssistant\MonsterStrikeAssistant.exe"
+if exist "MonsterStrikeAssistant.exe" set "MS_PACKED=MonsterStrikeAssistant.exe"
 set "MS_EXIT=0"
 if not exist "%MS_PYTHON%" goto packaged
 "%MS_PYTHON%" -c "import importlib.util as u,sys;sys.exit(not all(u.find_spec(m) for m in ('ms_assistant','cv2','numpy','PySide6')))" >nul 2>&1

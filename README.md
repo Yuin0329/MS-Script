@@ -1,4 +1,4 @@
-# 彈珠周回助手 · MS-Script
+# 彈珠周回助手 · Monster Strike Assistant
 
 台版《怪物彈珠》的 Windows 桌面工具。支援截圖、模板校準、離線回放與單人限場周回，預設離線。
 

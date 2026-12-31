@@ -1,4 +1,4 @@
-# 介面審查　0.2.2
+# 介面審查　0.2.3
 
 2027-01-01　Windows x64 · PySide6 · 本機離線驗收
 
@@ -10,7 +10,7 @@
 
 ## 畫面索引
 
-| 畫面 | 淺色 | 深色 | 0.1.0 與 0.2.2 |
+| 畫面 | 淺色 | 深色 | 0.1.0 與 0.2.3 |
 |---|---|---|---|
 | 首頁目錄 | [淺色](preview/home.png) | [深色](preview/dark.png) | [淺色對照](preview/compare/home.png) · [深色對照](preview/compare/home-dark.png) |
 | 鍵盤焦點 | [淺色](preview/focus.png) | [深色](preview/focus-dark.png) | — |

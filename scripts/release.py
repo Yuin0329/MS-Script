@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import importlib.metadata
 import json
@@ -16,6 +17,16 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# 資料夾版與單檔版共用檔名前綴、圖示與 Windows 產品資訊。
+APP_NAME = "MonsterStrikeAssistant"
+
+
+def project_version() -> str:
+    """讀取發行版號，限制格式以便安全地寫入版本資源與檔名。"""
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError("請使用三段式版本號。")
+    return version
 
 
 def version_info(version: str, name: str) -> str:
@@ -25,7 +36,7 @@ def version_info(version: str, name: str) -> str:
     ffi=FixedFileInfo(filevers={numbers}, prodvers={numbers},
                      mask=0x3f, flags=0, OS=0x40004, fileType=1, subtype=0, date=(0, 0)),
     kids=[StringFileInfo([StringTable('040404b0', [
-        StringStruct('ProductName', '彈珠周回助手'),
+        StringStruct('ProductName', 'Monster Strike Assistant'),
         StringStruct('FileDescription', '彈珠周回助手'),
         StringStruct('OriginalFilename', '{name}'),
         StringStruct('ProductVersion', '{version}'),
@@ -77,11 +88,9 @@ def smoke_test(exe: Path) -> None:
 def build() -> None:
     if sys.platform != "win32" or platform.machine().lower() != "amd64" or sys.maxsize <= 2**32:
         raise RuntimeError("請使用 Windows x64 和 64 位元 Python。")
-    version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
-        raise ValueError("請使用三段式版本號。")
+    version = project_version()
     tag = f"v{version}"
-    name = f"MarbleAssistant-{tag}-Windows-x64"
+    name = f"{APP_NAME}-{tag}-Windows-x64"
     destination = ROOT / "dist" / "releases" / tag
     if destination.exists():
         raise FileExistsError(f"已有 {tag} 發行目錄，請先核對原有檔案。")
@@ -102,7 +111,7 @@ def build() -> None:
             "--onefile",
             "--noupx",
             "--icon",
-            str(ROOT / "assets" / "MarbleAssistant.ico"),
+            str(ROOT / "assets" / f"{APP_NAME}.ico"),
             "--name",
             name,
             "--paths",
@@ -134,4 +143,12 @@ def build() -> None:
 
 
 if __name__ == "__main__":
-    build()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--onedir-info", type=Path, help="只寫入資料夾版的版本資源並輸出程式名稱")
+    args = parser.parse_args()
+    if args.onedir_info:
+        # PowerShell 直接使用此名稱設定 PyInstaller 輸出，避免重複維護兩套檔名。
+        args.onedir_info.write_text(version_info(project_version(), f"{APP_NAME}.exe"), encoding="utf-8")
+        print(APP_NAME)
+    else:
+        build()
