@@ -47,5 +47,6 @@
 
 ## 提交前
 
+- 所有 Git 提交標題只寫 `v` 加上 [pyproject.toml](pyproject.toml) 的 `project.version`，例如 `v0.2.2`。同一版本的多次提交沿用相同標題。變更說明放在提交內文或 [CHANGELOG](CHANGELOG.md)。
 - 同步更新 [README](README.md)、[操作手冊](docs/GUIDE.md)、[進度](docs/PROGRESS.md)與 [CHANGELOG](CHANGELOG.md) 中受影響的內容。
 - 執行 `git diff --cached --check` 並核對檔案清單。只收錄合成範例與公開預覽。個人設定、裝置識別碼、原始截圖、執行紀錄、虛擬環境及封裝產物留在本機。

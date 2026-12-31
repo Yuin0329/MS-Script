@@ -82,6 +82,7 @@ echo 啟動失敗，請檢查上方訊息及 README.md。
 if "%~1"=="" pause
 
 :finish
+rem 還原呼叫端的字碼頁，避免影響同一個視窗後續執行的命令。
 if defined MS_ORIGINAL_CP chcp %MS_ORIGINAL_CP% >nul
 popd
 exit /b %MS_EXIT%

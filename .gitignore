@@ -25,12 +25,12 @@ desktop.ini
 /profiles/*
 !/profiles/demo/
 /profiles/demo/*
-!/profiles/demo/example.json
 !/profiles/demo/README.md
 runs/
 captures/
 screenshots/
 *.json
+# 範例設定的例外規則需放在通用 JSON 規則之後。
 !/profiles/demo/example.json
 *.png
 # 僅收錄已核對的合成預覽，避免使用者截圖進入版本控制。

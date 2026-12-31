@@ -1,6 +1,6 @@
 # 離線示範設定
 
-[example.json](example.json) 對應 [synthetic.py](../../src/ms_assistant/synthetic.py) 的自製幾何畫面。尺寸為 420 × 720，套件欄位 `demo.offline` 只標記離線來源。示範工作不需要雷電或 ADB，程式在記憶體直接建立同類設定，無需載入此檔。
+[example.json](example.json) 對應 [synthetic.py](../../src/ms_assistant/synthetic.py) 的自製幾何畫面。尺寸為 420 × 720，套件欄位 `demo.offline` 只標記離線來源。示範不需要模擬器或 ADB，程式會在記憶體建立設定，無需載入此檔。
 
 在專案根目錄執行以下命令，或按首頁的「播放兩場範例」。
 

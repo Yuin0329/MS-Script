@@ -5,6 +5,7 @@ try {
     & '.\Start.cmd' --setup
     if ($LASTEXITCODE -ne 0) { throw '無法準備 Python 環境。' }
     & '.\.venv\Scripts\python.exe' -X utf8 -m ms_assistant @args
+    # 在還原工作目錄前記下程式的結束代碼，讓呼叫端能判斷執行結果。
     $assistantExit = $LASTEXITCODE
 }
 finally {
