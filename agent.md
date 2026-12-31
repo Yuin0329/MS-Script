@@ -15,7 +15,8 @@
 
 | 工作 | 模組 |
 |---|---|
-| 介面、框選與校準 | `ui.py`、`editor.py`、`canvas.py`、`style.py` |
+| 工作台、框選與校準 | `ui.py`、`editor.py`、`canvas.py` |
+| 色票、圖版、目錄與控制項 | `style.py`、`cover.py`、`press.py`、`widgets.py`、`connection.py` |
 | 影像與設定 | `device.py`、`replay.py`、`synthetic.py`、`profiles.py` |
 | 辨識、決策與彈射 | `vision.py`、`controller.py`、`strategy.py`、`engine.py` |
 | 多開、輸入與紀錄 | `live.py`、`executor.py`、`journal.py` |
@@ -41,6 +42,8 @@
 ```
 
 示範應記錄七筆模擬動作並完成兩場。改動打包路徑時，依[驗收紀錄](docs/ACCEPTANCE.md)重建並執行 `--smoke-test`。將離線與實機結果分開記錄。
+
+變更畫面時，依[介面驗收](docs/UI_REVIEW.md)用 `scripts/preview.py` 產出合成截圖，再用 `scripts/proof.py` 對照。只以原始像素進行辨識，圖說與標記留在繪圖層。同步核對 `docs/preview/index.html` 的路徑。
 
 ## 提交前
 

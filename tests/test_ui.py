@@ -7,12 +7,13 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtWidgets import QApplication, QDialog, QPlainTextEdit
 from test_live import FAST, TURN, ScriptedDevice, samples  # noqa: F401
 
 from ms_assistant import device
 from ms_assistant.ui import Window, theme
-from ms_assistant.widgets import History
+from ms_assistant.widgets import History, ReviewDialog
 
 
 @pytest.fixture
@@ -27,6 +28,51 @@ def workspace(qtbot, qapp, monkeypatch, tmp_path):
     window.stop_all()
     qtbot.waitUntil(lambda: not window.fleet.sessions, timeout=5000)
     window.close()
+
+
+def test_contents_keyboard_and_pointer(qtbot, workspace):
+    """切換目錄焦點時，圖號、說明與視覺強調都須指向同一列。"""
+    panel = workspace.tabs.currentWidget()
+    entries = panel.home_items
+    assert panel.cover.number == 1
+    entries[0].setFocus(Qt.FocusReason.TabFocusReason)
+    qtbot.waitUntil(entries[0].hasFocus)
+    for number, item in enumerate(entries, 1):
+        if number > 1:
+            qtbot.keyClick(entries[number - 2], Qt.Key.Key_Tab)
+        assert item.hasFocus() and item.current
+        assert panel.cover.number == number and panel.home_tip.text() == item.accessibleDescription()
+        assert sum(option.current for option in entries) == 1
+    entries[1].highlighted.emit(2)
+    assert panel.cover.number == 2
+    QApplication.sendEvent(entries[1], QEvent(QEvent.Type.Leave))
+    assert panel.cover.number == 4
+    # 將鍵盤送回第一列，只啟動離線示範。Esc 仍須即刻停止。
+    entries[0].setFocus()
+    qtbot.keyClick(entries[0], Qt.Key.Key_Return)
+    assert panel.playback and not panel.session and panel.mode == "demo"
+    qtbot.keyClick(workspace, Qt.Key.Key_Escape)
+    qtbot.waitUntil(lambda: panel.thread is None, timeout=5000)
+    assert panel.state.text() == "已停止"
+
+
+@pytest.mark.parametrize("key", [Qt.Key.Key_Escape, Qt.Key.Key_Return])
+def test_confirmation_defaults_to_cancel(qtbot, workspace, key):
+    """長關卡名稱仍可完整閱讀，預設按 Enter 與 Esc 都不授權。"""
+    long_name = "長關卡和隊伍名稱" * 40
+    dialog = ReviewDialog(
+        workspace, "啟動前核對", "核對示範", fields=[("關卡", long_name)], action="已核對，啟動"
+    )
+    qtbot.addWidget(dialog)
+    dialog.setModal(True)
+    dialog.show()
+    qtbot.waitUntil(dialog.cancel.hasFocus)
+    assert dialog.cancel.isDefault() and not dialog.proceed.isDefault()
+    assert dialog.findChild(QPlainTextEdit).toPlainText() == long_name
+    assert dialog.width() < 960 and dialog.height() < 640
+    qtbot.keyClick(dialog.cancel, key)
+    assert not dialog.isVisible()
+    assert dialog.result() == QDialog.DialogCode.Rejected
 
 
 def test_offline_gui_and_anonymous_history(qtbot, workspace):
@@ -48,6 +94,8 @@ def test_offline_gui_and_anonymous_history(qtbot, workspace):
     p.pause.click()
     qtbot.waitUntil(lambda: p.thread is None, timeout=20000)
     assert p.reason.text() == "完成 2 / 2 場，已達上限"
+    assert p.state.text() == "示範完成" and p.progress.fraction == 1
+    assert len(p.records) == 3 and p.records[0][1] == p.reason.text()
     assert p.canvas.recognition.state == "VICTORY"
     assert not p.start.isEnabled()
     workspace.toggle_theme()

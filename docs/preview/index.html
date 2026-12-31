@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' file:">
+  <title>彈珠周回助手｜介面圖集</title>
+  <style>
+    /* 沿用程式的兩套紙色與墨色。主圖始終保留原始像素，不套用濾鏡。 */
+    :root {
+      color-scheme: light;
+      --paper: #f6f4ee; --mat: #edece5; --ink: #222c29; --muted: #59665f;
+      --pine: #245d52; --mist: #607f96; --rule: #d5d9d0; --border: #79847b;
+      --serif: "Noto Serif TC", "Noto Serif CJK TC", "PMingLiU", serif;
+    }
+    :root.dark {
+      color-scheme: dark;
+      --paper: #191e1d; --mat: #242b29; --ink: #eaece5; --muted: #afbbb4;
+      --pine: #94cebb; --mist: #68869d; --rule: #3b4843; --border: #6c8077;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      margin: auto; max-width: 1920px; height: 100vh; height: 100dvh;
+      padding: 0 clamp(16px, 3vw, 52px) 20px; background: var(--paper); color: var(--ink);
+      font: 15px/1.5 "Microsoft JhengHei UI", "PingFang TC", sans-serif;
+      display: grid; grid-template-rows: auto auto minmax(240px, 1fr);
+    }
+    header, h1, nav, .group, .tools { display: flex; align-items: center; }
+    header { gap: 24px; padding: 15px 0; border-bottom: 1px solid var(--ink); }
+    h1 {
+      margin: 0 auto 0 0; gap: 12px;
+      font: 750 27px/1.3 var(--serif); letter-spacing: .05em;
+    }
+    h1 svg { width: 42px; height: 42px; color: var(--mist); }
+    h1 small { font: 500 14px "Microsoft JhengHei UI", sans-serif; color: var(--muted); }
+    .group { gap: 4px; }
+    .themes { border-left: 1px solid var(--rule); padding-left: 20px; }
+    button, a, select {
+      font: inherit; color: var(--muted); background: transparent;
+      border: 0; border-radius: 2px; cursor: pointer; text-decoration: none;
+      min-height: 38px; padding: 7px 11px; white-space: nowrap;
+    }
+    button:hover, a:hover, select:hover { background: var(--mat); color: var(--pine); }
+    button:active, a:active { background: var(--rule); }
+    :focus-visible { outline: 2px solid var(--pine); outline-offset: 2px; }
+    button[aria-pressed="true"] { font-weight: 700; color: var(--pine); }
+    .group button { border-bottom: 2px solid transparent; border-radius: 0; }
+    .group [aria-pressed="true"] { border-color: var(--pine); }
+    nav { gap: 12px; padding: 12px 0; }
+    .count { color: var(--muted); font: italic 18px Georgia, serif; white-space: nowrap; }
+    .count strong { font-size: 24px; color: var(--pine); }
+    select { border: 1px solid var(--border); color: var(--ink); font-weight: 600; }
+    option, optgroup { background: var(--paper); color: var(--ink); }
+    .arrows { display: flex; }
+    .arrows button { color: var(--ink); font: 21px/1.1 sans-serif; }
+    .tools { margin-left: auto; gap: 4px; }
+    #size { font: 14px Consolas, monospace; color: var(--muted); margin-right: 10px; }
+    #zoom { color: var(--pine); font-weight: 700; }
+    /* 自動外距使小圖居中。放大後超出視窗的部分可從左上角捲動到右下角。 */
+    figure {
+      margin: 0; display: flex; min-width: 0; overflow: auto;
+      background: var(--mat); border: 1px solid var(--rule);
+      scrollbar-color: var(--border) var(--mat);
+    }
+    img { display: block; flex: none; margin: auto; max-width: 100%; max-height: 100%; cursor: zoom-in; }
+    .actual img { max-width: none; max-height: none; cursor: zoom-out; }
+    #message { margin: auto; padding: 24px; color: var(--muted); }
+    @media (prefers-reduced-motion: no-preference) {
+      button, a { transition: color .14s, background-color .14s, border-color .14s; }
+    }
+    @media (max-width: 800px) {
+      h1 small, #size { display: none; }
+      header { gap: 10px; }
+      h1 { font-size: 23px; }
+      .themes { padding-left: 8px; }
+      button, a, select { padding-inline: 8px; }
+    }
+    @media (max-width: 640px) {
+      body { font-size: 14px; padding: 0 12px 12px; }
+      header { flex-wrap: wrap; padding: 10px 0 6px; gap: 4px; }
+      h1 { width: 100%; font-size: 22px; gap: 8px; }
+      h1 small { display: inline; }
+      h1 svg { width: 34px; height: 34px; }
+      .themes { margin-left: auto; padding: 0; border: 0; }
+      nav { padding: 8px 0; flex-wrap: wrap; gap: 4px; }
+      select { min-width: 0; flex: 1; }
+      .count { font-size: 15px; margin-right: 4px; }
+      .count strong { font-size: 19px; }
+      .tools { width: 100%; }
+      #size { display: inline; margin-right: auto; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>
+      <!-- 軌道與彈珠使用內嵌向量圖，直接開啟檔案時無須下載資源。 -->
+      <svg viewBox="-36 -36 72 72" aria-hidden="true">
+        <g transform="rotate(-40)" fill="none" stroke="currentColor">
+          <ellipse rx="35" ry="12" stroke-width="3"/>
+          <circle r="23" fill="currentColor"/>
+          <path d="M-20 10Q0 16 20 10" stroke="var(--paper)" stroke-width="3"/>
+        </g>
+      </svg>
+      彈珠周回助手 <small>介面圖集</small>
+    </h1>
+    <div class="group" role="group" aria-label="圖集">
+      <button id="new">新版介面</button>
+      <button id="compare">改版對照</button>
+    </div>
+    <div class="group themes" role="group" aria-label="配色">
+      <button id="light">淺色</button>
+      <button id="dark">深色</button>
+    </div>
+  </header>
+  <nav aria-label="圖版導覽">
+    <span class="count"><strong id="number"></strong> / <span id="total"></span></span>
+    <select id="page" aria-label="選擇畫面"></select>
+    <div class="arrows">
+      <button id="prev" aria-label="上一張" aria-keyshortcuts="ArrowLeft" title="上一張（←）">←</button>
+      <button id="next" aria-label="下一張" aria-keyshortcuts="ArrowRight" title="下一張（→）">→</button>
+    </div>
+    <div class="tools">
+      <span id="size"></span>
+      <button id="zoom" aria-controls="stage">原尺寸</button>
+      <a id="open" target="_blank" rel="noopener">另開原圖 ↗</a>
+    </div>
+  </nav>
+  <figure id="stage" tabindex="0" aria-label="介面截圖" aria-live="polite">
+    <img id="shot" alt="彈珠周回助手首頁" src="home.png">
+    <p id="message" role="status" hidden></p>
+  </figure>
+  <script>
+    "use strict";
+    // 名稱對應 scripts/preview.py 的離線截圖。改版前有相同內容的頁面才列入對照。
+    const chapters = [
+      ["首頁", [["home", "首頁目錄"], ["focus", "鍵盤焦點"]]],
+      ["離線工作台", [
+        ["demo", "示範播放"], ["expanded", "辨識細節與事件"], ["multi", "多工作分頁"],
+        ["paused", "暫停播放"], ["done", "示範完成"]
+      ]],
+      ["關卡校準", [
+        ["editor", "匯入截圖"], ["route", "關卡路線"], ["selection", "框選辨識特徵"],
+        ["gesture", "設定拖曳"], ["validation", "驗證設定"], ["save", "儲存確認"]
+      ]],
+      ["裝置與觀察", [
+        ["connection", "連接雷電"], ["ready", "載入設定"], ["confirm", "單步操作確認"],
+        ["observe", "只觀察"], ["unknown", "未辨識畫面"]
+      ]],
+      ["紀錄與設定", [["history", "工作紀錄"], ["preferences", "辨識與紀錄設定"]]]
+    ];
+    const compared = ["home", "demo", "done", "editor", "selection"];
+    const byId = id => document.getElementById(id);
+    const page = byId("page"), shot = byId("shot"), stage = byId("stage");
+    const preferredTheme = matchMedia("(prefers-color-scheme: dark)");
+    let dark = false;
+    let compare = false;
+    const serial = n => String(n).padStart(2, "0");
+
+    // 使用檔案內的錨點，允許複製特定頁面、前後頁切換與從本機直接開啟。
+    function go(name, isDark = dark, isCompare = compare) {
+      location.hash = (isCompare ? "compare/" : "") + name + (isDark ? "-dark" : "");
+    }
+    function move(delta) {
+      go(page.options[(page.selectedIndex + delta + page.length) % page.length].value);
+    }
+    function rebuild() {
+      page.replaceChildren();
+      for (const [chapter, entries] of chapters) {
+        const group = document.createElement("optgroup");
+        group.label = chapter;
+        for (const [name, label] of entries) {
+          if (!compare || compared.includes(name)) group.append(new Option(label, name));
+        }
+        if (group.children.length) page.append(group);
+      }
+    }
+
+    // 放大時將點選位置移至視野中央，工具列按鈕則以圖片中心為基準。
+    function zoom(actual, x = .5, y = .5) {
+      stage.classList.toggle("actual", actual);
+      byId("zoom").textContent = actual ? "符合視窗" : "原尺寸";
+      stage.scrollLeft = actual ? shot.clientWidth * x - stage.clientWidth / 2 : 0;
+      stage.scrollTop = actual ? shot.clientHeight * y - stage.clientHeight / 2 : 0;
+    }
+    function render() {
+      const key = location.hash.slice(1);
+      dark = key ? key.endsWith("-dark") : preferredTheme.matches;
+      compare = key.startsWith("compare/");
+      rebuild();
+      page.value = key.replace(/^compare\//, "").replace(/-dark$/, "");
+      if (page.selectedIndex < 0) page.selectedIndex = 0;
+      const name = page.value;
+      document.documentElement.classList.toggle("dark", dark);
+      for (const [id, selected] of [["new", !compare], ["compare", compare], ["light", !dark], ["dark", dark]]) {
+        byId(id).setAttribute("aria-pressed", String(selected));
+      }
+      byId("number").textContent = serial(page.selectedIndex + 1);
+      byId("total").textContent = serial(page.length);
+      const label = page.options[page.selectedIndex].text;
+      shot.alt = label + (dark ? "・深色" : "・淺色") + (compare ? "・改版前後" : "");
+      document.title = shot.alt + "｜彈珠周回助手";
+      // 僅新版深色首頁沿用原有 dark.png 路徑，對照圖一律使用頁名。
+      const file = dark && !compare && name === "home" ? "dark" : name + (dark ? "-dark" : "");
+      const path = (compare ? "compare/" : "") + file + ".png";
+      zoom(false);
+      byId("message").hidden = true;
+      byId("size").textContent = "";
+      byId("zoom").disabled = true;
+      byId("open").href = path;
+      shot.hidden = true;
+      shot.src = path;
+    }
+
+    shot.onload = () => {
+      shot.hidden = false;
+      byId("zoom").disabled = false;
+      byId("size").textContent = shot.naturalWidth + " × " + shot.naturalHeight + " px";
+    };
+    shot.onerror = () => {
+      byId("message").textContent = "找不到圖檔，請確認圖集資料夾中包含 " + shot.getAttribute("src");
+      byId("message").hidden = false;
+    };
+    byId("new").onclick = () => go(page.value, dark, false);
+    byId("compare").onclick = () => go(compared.includes(page.value) ? page.value : "home", dark, true);
+    byId("light").onclick = () => go(page.value, false);
+    byId("dark").onclick = () => go(page.value, true);
+    byId("prev").onclick = () => move(-1);
+    byId("next").onclick = () => move(1);
+    page.onchange = () => go(page.value);
+    byId("zoom").onclick = () => zoom(!stage.classList.contains("actual"));
+    shot.onclick = event => zoom(!stage.classList.contains("actual"),
+      event.offsetX / shot.clientWidth, event.offsetY / shot.clientHeight);
+    window.addEventListener("hashchange", render);
+    window.addEventListener("keydown", event => {
+      // 保留選單、瀏覽器快捷鍵與放大後捲動圖版的原生鍵盤操作。
+      if (event.target === page || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.key === "Escape") zoom(false);
+      if (stage.classList.contains("actual")) return;
+      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        event.preventDefault();
+        move(event.key === "ArrowLeft" ? -1 : 1);
+      }
+    });
+    render();
+  </script>
+</body>
+</html>

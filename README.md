@@ -4,9 +4,11 @@
 
 ![彈珠周回助手首頁](docs/preview/home.png)
 
+[深色首頁](docs/preview/dark.png) · [工作台前後對照](docs/preview/compare/demo.png) · [框選範例](docs/preview/selection.png) · [介面圖集](docs/UI_REVIEW.md)
+
 ## Windows x64 免安裝版
 
-從 [GitHub Releases](https://github.com/Yuin0329/MS-Script/releases/latest) 下載 **Windows-x64.exe** 結尾的檔案，放到可寫入的資料夾後雙擊開啟。選「播放兩場範例」，不用安裝 Python 或雷電即可試用。
+下載 **[v0.2.1 霧藍版 EXE](https://github.com/Yuin0329/MS-Script/releases/download/v0.2.1/MarbleAssistant-v0.2.1-Windows-x64.exe)**，放到可寫入的資料夾後雙擊開啟。選「播放兩場範例」，不用安裝 Python 或雷電即可試用。[發行說明與 SHA-256 校驗檔](https://github.com/Yuin0329/MS-Script/releases/tag/v0.2.1)
 
 從原始碼啟動時，請先安裝 Python 3.12 或 uv，再雙擊 `Start.cmd`。首次啟動會自動下載依賴。
 

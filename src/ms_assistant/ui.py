@@ -4,20 +4,20 @@ from __future__ import annotations
 
 import sys
 import time
+from collections import deque
 from threading import Thread
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, QSize, Qt
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication,
-    QComboBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
     QMainWindow,
     QMenu,
-    QMessageBox,
     QPlainTextEdit,
-    QSizePolicy,
+    QScrollArea,
     QStackedWidget,
     QTabWidget,
     QVBoxLayout,
@@ -30,17 +30,18 @@ from .controller import Timing, label
 from .cover import Cover
 from .editor import Editor
 from .live import Fleet, Session
+from .press import Bearing, Clip, Entry, Progress, decorate, symbol
 from .profiles import load_profile
 from .replay import Replay, png_sequence
-from .style import icon, theme
+from .style import Choice, colors, icon, theme
 from .widgets import (
     Async,
     Disclosure,
-    Entry,
     History,
     Mailbox,
     Playback,
     Preferences,
+    ReviewDialog,
     button,
     number,
     row,
@@ -77,97 +78,182 @@ class Dashboard(QWidget):
         self.sync()
 
     def _home(self):
-        """離線首頁只提供四個入口；說明留給工具提示，錯誤才顯示在目錄下。"""
+        """目錄共用一行動態提示，焦點與游標都能切換右圖索引。"""
         self.home = QWidget()
         layout = QHBoxLayout(self.home)
-        layout.setContentsMargins(0, 6, 0, 6)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         index = QVBoxLayout()
-        index.setContentsMargins(0, 0, 32, 0)
+        index.setContentsMargins(0, 0, 36, 0)
         index.setSpacing(0)
-        layout.addLayout(index, 4)
-        layout.addWidget(Cover(), 6)
+        layout.addLayout(index, 42)
+        self.cover = Cover()
+        layout.addWidget(self.cover, 58)
         index.addStretch(2)
         self.home_items = []
         entries = [
-            ("播放兩場範例", self.start_demo, "離線示範，不會送出觸控。"),
-            ("連接雷電", self.connect_device, "選擇裝置並核對即時截圖。"),
-            ("建立關卡設定", self.edit, "匯入 PNG、框選模板與拖曳範圍。"),
-            ("載入設定", self.load_file, "開啟已儲存的關卡設定。"),
+            ("播放兩場範例", self.start_demo, "不需連接裝置，先試看兩場離線周回。"),
+            ("連接雷電", self.connect_device, "手選本機裝置，唯讀核對遊戲畫面。"),
+            ("建立關卡設定", self.edit, "匯入截圖，框選辨識特徵與拖曳範圍。"),
+            ("載入設定", self.load_file, "開啟已儲存的關卡，繼續校準或回放。"),
         ]
+        self.home_tip = text("", "sub")
+        self.home_tip.setContentsMargins(8, 18, 0, 0)
         for position, (title, callback, tip) in enumerate(entries, 1):
             entry = Entry(position, title, callback)
-            entry.setToolTip(tip)
-            entry.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+            entry.setAccessibleDescription(tip)
+            entry.highlighted.connect(self.select_entry)
+            entry.departed.connect(self.restore_entry)
             index.addWidget(entry, 1)
             self.home_items.append(entry)
+        index.addWidget(self.home_tip)
         self.home_error = text("", "warning", True)
         index.addWidget(self.home_error)
         self.home_error.hide()
         index.addStretch(2)
+        self.select_entry(1)
+
+    def restore_entry(self):
+        # 移開滑鼠時回到鍵盤選中的入口；沒有焦點時指向安全的離線示範。
+        self.select_entry(next((item.index for item in self.home_items if item.hasFocus()), 1))
+
+    def select_entry(self, index):
+        self.cover.select(index)
+        for entry in self.home_items:
+            entry.set_current(entry.index == index)
+        self.home_tip.setText(self.home_items[index - 1].accessibleDescription())
 
     def _build(self):
-        # 工作中只保留狀態、決策和當下可用的控制項。
-        compact = self.screen().availableGeometry().height() < 730
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(36, 0, 36, 10 if compact else 18)
-        outer.setSpacing(6 if compact else 10)
-        outer.addWidget(rule("blackRule"))
+        # 左右欄依比例分配。不同影像、長名稱與倒數不影響分欄位置。
+        self.outer = QVBoxLayout(self)
+        self.outer.setContentsMargins(32, 0, 32, 24)
+        self.outer.setSpacing(20)
+        self.outer.addWidget(rule("blackRule"))
         self._home()
-        outer.addWidget(self.home, 1)
+        self.outer.addWidget(self.home, 1)
         self.workspace = QWidget()
-        outer.addWidget(self.workspace, 1)
-        layout = QVBoxLayout(self.workspace)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6 if compact else 10)
-        self.badge = text("", "chip")
-        self.serial = text("", "section")
-        self.quest = text("", "section")
-        self.quest.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.counter = text("", "section")
-        strip = row(text("●", "mint"), self.badge, self.serial, self.quest, self.counter)
-        strip.setStretch(3, 1)
-        layout.addLayout(strip)
-        layout.addWidget(rule())
-        body = QHBoxLayout()
-        layout.addLayout(body, 1)
+        self.outer.addWidget(self.workspace, 1)
+        body = QHBoxLayout(self.workspace)
+        body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(24)
         view = QVBoxLayout()
-        view.setSpacing(8)
-        body.addLayout(view, 11)
-        self.source = text("預覽", "section")
-        self.size = text("", "sub")
-        view.addLayout(row(self.source, None, self.size))
+        view.setSpacing(14)
+        body.addLayout(view, 51)
+        self.source = text("預覽", "controlLabel")
+        self.quest = Clip("sub")
+        self.size = text("", "mono")
+        caption = row(self.source, self.quest, self.size)
+        caption.setStretch(1, 1)
+        view.addLayout(caption)
         self.canvas = Canvas()
-        self.canvas.setToolTip("綠框為命中位置，橘框為次佳候選，箭頭表示手指方向。")
+        self.canvas.setToolTip("實線框表示命中，虛線框為搜尋區與次佳位置。箭頭表示手指方向。")
         self.plate = QStackedWidget()
         self.plate.addWidget(Cover())
         self.plate.addWidget(self.canvas)
         view.addWidget(self.plate, 1)
+        self._controls(view)
         body.addWidget(rule("vertical"))
         right = QVBoxLayout()
-        right.setSpacing(7 if compact else 11)
-        body.addLayout(right, 10)
-        self.state = text("", "status", True)
-        self.timer = text("", "sub")
+        right.setSpacing(0)
+        body.addLayout(right, 49)
+        self.progress = Progress()
+        self.mode_icon = text()
+        self.mode_icon.setFixedSize(20, 22)
+        self.badge = text("", "chip")
+        self.serial = text("", "mono")
+        self.counter = text("", "counter")
+        self.mode_note = text("", "mint")
+        mode = row(self.mode_icon, self.badge, self.serial, None, self.counter)
+        right.addLayout(mode)
+        right.addSpacing(10)
+        right.addWidget(self.progress)
+        self.mode_note.setContentsMargins(0, 10, 0, 0)
+        right.addWidget(self.mode_note)
+        # 下面的資訊可捲動，展開時不影響工作名稱、模式、主圖或停止鍵。
+        self.column = QScrollArea()
+        self.column.setWidgetResizable(True)
+        self.column.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        right.addWidget(self.column, 1)
+        sheet = QWidget()
+        sheet.setObjectName("detailPage")
+        self.column.setWidget(sheet)
+        self.copy_layout = copy = QVBoxLayout(sheet)
+        copy.setContentsMargins(0, 0, 0, 0)
+        copy.setSpacing(0)
+        self.state = text("", "status")
+        self.timer = text("", "time")
+        self.intent = text("", "copy")
+        self.angle = text("", "metric")
+        self.duration = text("", "metric")
+        self.angle.setMinimumWidth(94)
+        self.duration.setMinimumWidth(96)
+        self.reason = text("", "copy", True)
+        self.pause_note = text("", "mint", True)
         self.evidence = text("", "copy", True)
-        self.intent = text("", "mint", True)
-        self.reason = text("", "", True)
         self.successor = text("", "sub", True)
-        right.addLayout(row(text("狀態", "section"), None, self.timer))
-        right.addWidget(self.state)
-        right.addWidget(self.intent)
-        right.addWidget(self.reason)
+        self.intro = QWidget()
+        self.facts = facts = QVBoxLayout(self.intro)
+        facts.setContentsMargins(0, 20, 0, 20)
+        facts.setSpacing(11)
+        facts.addLayout(row(self.state, None, self.timer))
+        self.bearing = Bearing()
+        self.proposal = QWidget()
+        gesture = row(self.intent, self.angle, self.duration, None, self.bearing)
+        gesture.setContentsMargins(0, 0, 0, 0)
+        gesture.setSpacing(15)
+        self.proposal.setLayout(gesture)
+        facts.addWidget(self.proposal)
+        facts.addWidget(self.reason)
+        facts.addWidget(self.pause_note)
+        facts.addStretch()
+        copy.addWidget(self.intro)
+        self._actions(copy)
         self.detail_rule = rule()
-        right.addWidget(self.detail_rule)
+        copy.addWidget(self.detail_rule)
         self.details = Disclosure("辨識細節", self.sync)
         self.scores = self.details.summary
-        right.addWidget(self.details)
-        right.addWidget(self.evidence)
-        right.addWidget(self.successor)
+        self.scores.setObjectName("time")
+        copy.addWidget(self.details)
+        self.evidence.setContentsMargins(0, 4, 0, 12)
+        self.successor.setContentsMargins(0, 0, 0, 16)
+        copy.addWidget(self.evidence)
+        copy.addWidget(self.successor)
+        self.event_rule = rule()
+        copy.addWidget(self.event_rule)
+        self.log_button = Disclosure("近期事件", self.sync)
+        self.log_button.setToolTip("展開或收合完整事件")
+        copy.addWidget(self.log_button)
+        self.recent = QWidget()
+        latest = QVBoxLayout(self.recent)
+        latest.setContentsMargins(0, 2, 0, 0)
+        latest.setSpacing(0)
+        self.recent_rows = []
+        self.records = deque(maxlen=3)
+        for _ in range(3):
+            clock = text("", "time")
+            clock.setFixedWidth(82)
+            event = Clip("copy" if self.recent_rows else "")
+            item = row(clock, event)
+            item.setStretch(1, 1)
+            clock.setMinimumHeight(35)
+            self.recent_rows.append((clock, event))
+            latest.addLayout(item)
+        copy.addWidget(self.recent)
+        self.event_bottom = rule()
+        copy.addWidget(self.event_bottom)
+        self.events = QPlainTextEdit()
+        self.events.setObjectName("events")
+        self.events.setReadOnly(True)
+        self.events.setMinimumHeight(130)
+        self.events.setMaximumBlockCount(200)
+        copy.addWidget(self.events, 1)
+        copy.addStretch(1)
+
+    def _actions(self, copy):
         self.actions = QWidget()
         actions = QVBoxLayout(self.actions)
-        actions.setContentsMargins(0, 6, 0, 6)
+        actions.setContentsMargins(1, 2, 1, 22)
+        actions.setSpacing(10)
         self.demo = button("再播一次", self.start_demo, "primary")
         self.link = button("連接雷電", self.connect_device, "outline")
         self.calibrate = button("建立關卡設定", self.edit)
@@ -179,62 +265,126 @@ class Dashboard(QWidget):
         menu.addAction("新增空白設定", lambda: self.edit(blank=True))
         self.unlink_action = menu.addAction("解除連接", self.disconnect)
         self.more.setMenu(menu)
-        for item in (self.demo, self.link):
-            item.setMinimumHeight(31)
         self.return_home = button("返回首頁", self.disconnect, "outline")
         actions.addLayout(row(self.demo, self.return_home, self.link))
         actions.addLayout(row(self.calibrate, self.load, self.more))
-        right.addWidget(self.actions)
-        self.event_rule = rule()
-        right.addWidget(self.event_rule)
-        self.log_button = Disclosure("事件", self.sync)
-        right.addWidget(self.log_button)
-        self.events = QPlainTextEdit()
-        self.events.setObjectName("events")
-        self.events.setReadOnly(True)
-        self.events.setMinimumHeight(48)
-        self.events.setMaximumBlockCount(200)
-        right.addWidget(self.events, 1)
-        right.addStretch(1)
-        self.control_rule = rule("blackRule")
-        layout.addWidget(self.control_rule)
+        copy.addWidget(self.actions)
+
+    def _controls(self, view):
+        # 回放時下方是一組連續的播放鍵，實機的啟用規則仍由 sync 集中決定。
+        self.controls = QWidget()
+        # 緊湊視窗在待命與運行時維持相同分欄，預留五項裝置控制的寬度。
+        self.controls.setMinimumWidth(454)
         self.capture = button("擷取", self.capture_once)
         self.limit = number(1, 999, 1, " 場")
         self.replay_button = button("回放 PNG", self.offline, "primary")
         self.observe = button("只觀察", lambda: self.start_live("observe"))
         self.step = button("單步操作", self.single)
         self.start = button("開始周回", lambda: self.start_live("run"), "primary")
-        self.pause = button("暫停", self.toggle_pause)
+        self.pause = button("暫停", self.toggle_pause, "primary")
         self.stop = button("停止此工作", self.cancel, "danger")
-        self.speed = QComboBox()
+        self.speed = Choice()
+        self.speed.setAccessibleName("回放速度")
+        self.speed.setToolTip("回放速度")
         for value in (0.5, 1, 2, 4):
             self.speed.addItem(f"{value}×", value)
         self.speed.setCurrentIndex(1)
+        self.speed.setMinimumWidth(85)
         self.speed.currentIndexChanged.connect(self.speed_changed)
         self.limit.valueChanged.connect(self.sync)
-        layout.addLayout(
-            row(
-                self.capture,
-                self.limit,
-                self.replay_button,
-                self.observe,
-                self.step,
-                self.start,
-                None,
-                self.speed,
-                self.pause,
-                self.stop,
-            )
+        buttons = row(
+            self.capture,
+            self.limit,
+            self.replay_button,
+            self.observe,
+            self.pause,
+            self.step,
+            self.start,
+            self.speed,
+            self.stop,
         )
+        buttons.setContentsMargins(0, 0, 0, 0)
+        for idx in (2, 4, 6):
+            buttons.setStretch(idx, 1)
+        self.controls.setLayout(buttons)
+        view.addWidget(self.controls)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        narrow = self.width() < 1000
+        short = self.height() < 660
+        margin = 24 if narrow else 32
+        self.outer.setContentsMargins(margin, 0, margin, 16 if short else 24)
+        self.outer.setSpacing(14 if short else 20)
+        self.facts.setContentsMargins(0, 12 if short else 24, 0, 12 if short else 24)
+        self.intro.setMinimumHeight(150 if short else 185)
+        for field in (self.log_button, self.details):
+            field.setFixedHeight(44 if short else 54)
+        for clock, _ in self.recent_rows:
+            clock.setMinimumHeight(35 if short else 46)
 
     def show_plate(self, cover=False):
         self.plate.setCurrentIndex(0 if cover else 1)
 
     def event_line(self, message):
-        # 收合時只保留筆數，不重複顯示目前動作。
-        self.events.appendPlainText(f"{time.strftime('%H:%M:%S')}    {message}")
+        """以時間排序保留最近三筆，長訊息可展開或聚焦檢視。"""
+        stamp = time.strftime("%H:%M:%S")
+        self.events.appendPlainText(f"{stamp}    {message}")
+        self.records.appendleft((stamp, message))
         self.log_button.summary.setText(f"{self.events.blockCount()} 筆")
+        for i, (clock, event) in enumerate(self.recent_rows):
+            clock.setVisible(i < len(self.records))
+            event.setVisible(i < len(self.records))
+            if i < len(self.records):
+                when, what = self.records[i]
+                clock.setText(when)
+                event.setText("  ".join(what.splitlines()))
+                event.setToolTip(what)
         self.events.verticalScrollBar().setValue(self.events.verticalScrollBar().maximum())
+
+    def display_mode(self, active, connected):
+        """離線、觀察、等待單步授權和連續輸入用不同符號與文字。"""
+        mode = self.mode
+        c = colors()
+        live = active and mode in ("step", "run")
+        part = "alert" if live else "observe" if connected and not self.playback else "offline"
+        if self.stopping:
+            status = "停止中"
+        elif active or (mode in ("demo", "replay") and not connected):
+            status = MODES[mode]
+        else:
+            status = "唯讀待命" if connected else "離線"
+        self.badge.setText(status)
+        ink = c.danger if live else c.muted
+        glyph = part + ink
+        if self.mode_icon.property("glyph") != glyph:
+            self.mode_icon.setPixmap(symbol(part, ink))
+            self.mode_icon.setProperty("glyph", glyph)
+        note = ""
+        if active:
+            if self.stopping:
+                note = "正在停止，已撤銷輸入資格" if live else "正在結束工作"
+            elif mode == "observe":
+                note = "只預覽，不會操作"
+            elif live:
+                note = (
+                    "輸入已暫停"
+                    if self.paused
+                    else ("逐次確認後才會送出觸控" if mode == "step" else "已開啟自動觸控")
+                )
+        self.mode_note.setText(note)
+        self.mode_note.setVisible(bool(note))
+        next_hint = "已暫停，按「繼續」恢復播放。" if self.playback else "已暫停，核對畫面後再繼續。"
+        self.pause_note.setVisible(active and self.paused and not self.stopping)
+        if self.paused and not self.stopping:
+            self.reason.hide()
+        self.pause_note.setText(next_hint)
+        decorate(self.pause, "play" if self.paused else "pause", c.onPrimary)
+        if self.playback:
+            decorate(self.step, "step", c.text)
+        elif self.step.property("symbol"):
+            self.step.setIcon(QIcon())
+            self.step.setProperty("symbol", "")
 
     def error(self, message):
         self.busy = False
@@ -279,7 +429,19 @@ class Dashboard(QWidget):
         for field in (self.event_rule, self.log_button):
             field.setVisible(not home and self.mode is not None)
         self.events.setVisible(self.mode is not None and self.log_button.isChecked())
-        self.control_rule.setVisible(connected or active or bool(p))
+        # 展開紀錄後，讓事件表使用原本保留的頁尾留白。
+        self.copy_layout.setStretch(
+            self.copy_layout.count() - 1, 0 if self.log_button.isChecked() else 1
+        )
+        self.controls.setVisible(connected or active or bool(p))
+        self.bearing.setVisible(active and not self.stopping and bool(self.angle.text()))
+        self.progress.setVisible(active or self.mode is not None)
+        self.event_bottom.setVisible(self.mode is not None and not self.log_button.isChecked())
+        self.recent.setVisible(self.mode is not None and not self.log_button.isChecked())
+        self.log_button.caption.setText("完整事件" if self.log_button.isChecked() else "近期事件")
+        self.proposal.setVisible(bool(self.intent.text()))
+        self.angle.setVisible(active and bool(self.angle.text()) and not self.stopping)
+        self.duration.setVisible(active and bool(self.duration.text()) and not self.stopping)
         self.capture.setVisible(connected and not active)
         self.limit.setVisible(bool(p) and not active)
         self.observe.setVisible(bool(p) and connected and not active)
@@ -302,7 +464,7 @@ class Dashboard(QWidget):
         self.start.setToolTip("、".join(issues))
         self.step.setToolTip(self.start.toolTip())
         self.pause.setEnabled(active and not self.stopping)
-        self.pause.setText("繼續" if self.paused else "暫停")
+        self.pause.setText(("繼續" if self.paused else "暫停") + ("播放" if self.playback else ""))
         self.speed.setVisible(self.playback is not None)
         self.step.setText(
             "下一格" if self.playback else "執行這一步" if self.mode == "step" and active else "單步操作"
@@ -320,13 +482,15 @@ class Dashboard(QWidget):
         if not active:
             self.badge.setText("唯讀待命" if connected else "離線")
             self.serial.setText(self.device.serial if connected else "")
-            self.quest.setText(p.name if p else "")
+            self.quest.setText(p.name if p else "軌道練習場" if demo_end else "")
             self.quest.setToolTip(self.quest.text())
             if not self.mode:
                 self.counter.setText(f"0 / {self.limit.value()} 場" if p else "")
             if issues:
                 self.start.setToolTip("\n".join(issues))
                 self.step.setToolTip(self.start.toolTip())
+
+        self.display_mode(active, connected)
 
     def preferences(self):
         dialog = Preferences(self, self.timing, self.keep)
@@ -359,7 +523,7 @@ class Dashboard(QWidget):
         self.sync()
 
     def clear_details(self):
-        for item in (self.timer, self.reason, self.scores, self.successor):
+        for item in (self.timer, self.reason, self.scores, self.successor, self.angle, self.duration):
             item.clear()
 
     def show_capture(self, frame):
@@ -398,7 +562,7 @@ class Dashboard(QWidget):
             self.frame = None
             self.error(message)
             if self.editor:
-                QMessageBox.warning(self.editor, "無法擷取", message)
+                ReviewDialog(self.editor, "無法擷取", message).ask()
 
         self.jobs.submit(capture, ready, failed)
 
@@ -479,36 +643,35 @@ class Dashboard(QWidget):
         if self.playback:
             self.playback.speed = self.speed.currentData()
 
-    def summary(self, mode, limit):
+    def confirmation(self, mode, limit, resume=False):
+        """輸入前核對項目按欄位排列，關卡名稱過長時完整換行。"""
         p = self.profile
         s = p.strategy
         angle = "未設定" if not s else f"{s.angle:g}°"
         if s and s.mode == "range":
             angle += f" ～ {s.high:g}°　種子 {s.seed}"
-        return (
-            f"模式　{MODES[mode]}\n裝置　{self.device.serial}\n前景　{p.package}\n"
-            f"關卡　{p.name}　{p.size[0]} × {p.size[1]} px\n起點　{label(p.start)}\n"
-            f"手指角度　{angle}\n場數上限　{limit} 場　最長 {self.timing.total / 60:g} 分鐘\n"
-            f"樣本待驗證　{len(p.pending())} 頁\n\n"
-            "請確認雷電仍在指定頁面且無額外消耗。普通出擊會使用體力。\n"
-            "模擬器與自動操作有帳號風險，請先核對遊戲規範。"
+        fields = [
+            ("裝置", self.device.serial),
+            ("前景", p.package),
+            ("關卡", p.name),
+            ("畫面", f"{p.size[0]} × {p.size[1]} px　{label(p.start)}"),
+            ("手指角度", angle),
+            ("上限", f"{limit} 場　最長 {self.timing.total / 60:g} 分鐘"),
+            ("樣本待驗證", f"{len(p.pending())} 頁"),
+        ]
+        detail = "請確認雷電仍在指定頁面且無額外消耗。普通出擊會使用體力。\n模擬器與自動操作有帳號風險，請先核對遊戲規範。"
+        return ReviewDialog(
+            self,
+            "恢復工作" if resume else "啟動前核對",
+            detail,
+            caption=MODES[mode],
+            fields=fields,
+            action="已核對，繼續" if resume else "已核對，啟動",
+            warning="單步每次需另按確認。" if mode == "step" else "開始後將按已校準路線自動送出觸控。",
         )
 
     def confirm(self, mode, limit, resume=False):
-        msg = QMessageBox(self)
-        msg.setWindowTitle("恢復工作" if resume else "啟動前核對")
-        msg.setTextFormat(Qt.TextFormat.PlainText)
-        msg.setText(self.summary(mode, limit))
-        msg.setInformativeText(
-            "單步每次需另按確認。" if mode == "step" else "開始後將按已校準路線自動送出觸控。"
-        )
-        ok = msg.addButton(
-            "已核對，繼續" if resume else "已核對，啟動", QMessageBox.ButtonRole.AcceptRole
-        )
-        cancel = msg.addButton("取消", QMessageBox.ButtonRole.RejectRole)
-        msg.setDefaultButton(cancel)
-        msg.exec()
-        return msg.clickedButton() is ok
+        return self.confirmation(mode, limit, resume).ask()
 
     def start_live(self, mode):
         if self.thread or not self.device or not self.profile or self.busy:
@@ -543,6 +706,7 @@ class Dashboard(QWidget):
         self.trace = None
         self.show_plate()
         self.active_limit = limit
+        self.progress.report(0, limit)
         self.paused = self.stopping = False
         self.action_id = self.last_event = None
         self.mode = mode
@@ -562,6 +726,9 @@ class Dashboard(QWidget):
         self.details.setChecked(False)
         self.log_button.setChecked(False)
         self.events.clear()
+        self.records.clear()
+        self.column.verticalScrollBar().setValue(0)
+        self.quest.setToolTip(self.quest.text())
         self.event_line(f"開始{MODES[mode]}，上限 {limit} 場")
         mailbox = self.mail = Mailbox(self)
         mailbox.ready.connect(self.receive, Qt.ConnectionType.QueuedConnection)
@@ -580,6 +747,8 @@ class Dashboard(QWidget):
         self.thread = Thread(target=work, name=f"session-{mode}", daemon=False)
         self.sync()
         self.thread.start()
+        if self.playback:
+            self.workspace.setFocus()
 
     def receive(self):
         item = self.mail.take()
@@ -604,7 +773,15 @@ class Dashboard(QWidget):
         self.state.setText(label(r.state))
         self.evidence.setText(r.reason)
         self.counter.setText(f"{d.wins} / {self.active_limit} 場")
-        self.timer.setText(f"剩 {item.remaining:.1f} 秒" if d.status == "ACTIVE" else "")
+        self.progress.report(d.wins, self.active_limit)
+        # 分鐘以上改用分秒顯示，短暫的辨識倒數仍保留十分之一秒。
+        seconds = max(0, item.remaining)
+        if seconds >= 60:
+            minute, second = divmod(int(seconds), 60)
+            remaining = f"剩 {minute} 分 {second:02d} 秒"
+        else:
+            remaining = f"剩 {seconds:.1f} 秒"
+        self.timer.setText(remaining if d.status == "ACTIVE" else "")
         hits = [h for h in r.hits if h.state == r.state]
         if not hits:
             hits = sorted(r.hits, key=lambda h: h.score, reverse=True)
@@ -616,18 +793,32 @@ class Dashboard(QWidget):
                 for h in r.hits
             )
         )
-        self.intent.setText(action.description.splitlines()[0] if action else "")
+        # 動作名稱與數值分開排，保留角度和持續時間的固定基線。
+        if self.trace:
+            self.intent.setText(
+                "建議手指拖曳" if self.mode in ("step", "observe", "demo", "replay") else "手指拖曳"
+            )
+            self.angle.setText(f"{self.trace.angle:.1f}°".replace(".0°", "°"))
+            self.bearing.degrees = self.trace.angle
+            self.bearing.update()
+            self.duration.setText(f"{self.trace.duration} ms")
+        else:
+            self.angle.clear()
+            self.duration.clear()
+            self.intent.setText(action.description.splitlines()[0] if action else "")
         self.intent.setToolTip(action.description if action else "")
         # 主欄只顯示動作和必要提示。完整比對依據與座標可展開查看。
         message = item.message
         if action and self.mode == "step":
             message = "等待確認" if self.session.visible == action.id else "已送出"
         elif action:
-            message = {"observe": "僅供預覽", "run": "已送出"}.get(self.mode, "")
+            message = {"run": "已送出"}.get(self.mode, "")
         elif message.startswith("確認" + label(r.state) + "  "):
             message = "辨識中  " + message.rsplit("  ", 1)[-1]
         elif self.trace:
             message = "等待移動"
+        if r.state == "UNKNOWN" and d.status == "ACTIVE":
+            message = "未辨識到頁面，請核對畫面與模板。"
         self.reason.setText(message)
         self.reason.setToolTip(item.message)
         self.successor.setText(
@@ -664,9 +855,14 @@ class Dashboard(QWidget):
             self.reason.setText(error)
         else:
             self.state.setText(
-                {"PAUSED": "已暫停，請核對", "DONE": "勝利", "STOPPED": "已停止"}[result.status]
+                {
+                    "PAUSED": "已暫停，請核對",
+                    "DONE": "示範完成" if self.mode == "demo" else "已達目標",
+                    "STOPPED": "已停止",
+                }[result.status]
             )
             self.reason.setText(result.reason)
+            self.progress.report(result.wins, self.active_limit)
             self.counter.setText(f"{result.wins} / {self.active_limit} 場")
             # 示範完成訊息已包含場數，不在頁首重複顯示。
             if self.mode == "demo" and result.status == "DONE":
@@ -679,8 +875,7 @@ class Dashboard(QWidget):
             self.source.setText("最後擷取")
         self.event_line(self.reason.text())
         self.sync()
-        if self.mode == "demo":
-            self.quest.setText(self.profile.name if self.profile else "")
+        self.column.verticalScrollBar().setValue(0)
         self.window.check_close()
 
     def single(self):
@@ -746,23 +941,25 @@ class Window(QMainWindow):
         layout.setSpacing(0)
         header = QFrame()
         header.setObjectName("band")
-        logo = text()
-        logo.setPixmap(icon().pixmap(46, 46))
+        self.logo = text()
+        self.new_tab = button("新增工作", self.add, "nav")
+        self.open_history = button("工作紀錄", self.history, "nav")
         self.switch = button("深色模式", self.toggle_theme, "nav")
-        self.mode_tag = text("  ●  離線", "chip")
+        self.mode_tag = text("  離線", "chip")
         self.stop_all_button = button("停止  Esc", self.stop_all, "danger")
         band = row(
-            logo,
+            self.logo,
             text("彈珠周回助手", "masthead"),
             self.mode_tag,
             None,
-            button("＋ 新增工作", self.add, "nav"),
-            button("工作紀錄", self.history, "nav"),
+            self.new_tab,
+            self.open_history,
             self.switch,
             self.stop_all_button,
         )
-        compact = self.screen().availableGeometry().height() < 730
-        band.setContentsMargins(35, 5 if compact else 13, 36, 5 if compact else 12)
+        self.band = band
+        band.setContentsMargins(32, 16, 32, 16)
+        self.refresh_symbols()
         header.setLayout(band)
         layout.addWidget(header)
         self.tabs = QTabWidget()
@@ -773,7 +970,22 @@ class Window(QMainWindow):
         layout.addWidget(self.tabs, 1)
         self.serial_number = 0
         self.add()
+        root.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        root.setFocus()
         QApplication.instance().installEventFilter(self)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        margin = 24 if self.width() < 1000 else 32
+        pad = 10 if self.height() < 730 else 16
+        self.band.setContentsMargins(margin, pad, margin, pad)
+
+    def refresh_symbols(self):
+        c = colors(self)
+        self.logo.setPixmap(icon().pixmap(QSize(42, 42), self.devicePixelRatioF()))
+        decorate(self.switch, "sun" if self.dark else "moon", c.muted)
+        decorate(self.open_history, "history", c.muted)
+        decorate(self.new_tab, "add", c.muted)
 
     def refresh_header(self):
         current = self.tabs.currentWidget()
@@ -809,6 +1021,10 @@ class Window(QMainWindow):
         self.dark = not self.dark
         theme(QApplication.instance(), self.dark)
         self.switch.setText("淺色模式" if self.dark else "深色模式")
+        self.refresh_symbols()
+        self.setWindowIcon(icon())
+        for i in range(self.tabs.count()):
+            self.tabs.widget(i).sync()
 
     def stop_all(self):
         self.fleet.stop_all()

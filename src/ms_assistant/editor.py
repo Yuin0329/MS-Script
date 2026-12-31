@@ -11,10 +11,10 @@ from time import monotonic
 
 import cv2
 import numpy as np
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QCheckBox,
-    QComboBox,
     QDialog,
     QFileDialog,
     QFormLayout,
@@ -22,11 +22,12 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
+    QMenu,
     QPushButton,
     QScrollArea,
     QSizePolicy,
     QSpinBox,
+    QTabBar,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -36,8 +37,9 @@ from .canvas import Canvas
 from .device import decode_png
 from .profiles import Page, Profile, is_demo, make_template, save_profile
 from .strategy import Strategy, plan
-from .style import DecimalSpin, IntegerSpin
+from .style import Choice, DecimalSpin, IntegerSpin, colors
 from .vision import recognize, validate_sample
+from .widgets import ReviewDialog
 
 # 提示只描述取樣時機。實際目標、方向與頁面順序一律由操作者確認。
 STATES = {
@@ -63,6 +65,7 @@ def _page_name(state):
 
 def _button(text, on_click, primary=False):
     button = QPushButton(text)
+    button.setCursor(Qt.CursorShape.PointingHandCursor)
     button.setAutoDefault(False)
     if primary:
         button.setObjectName("primary")
@@ -77,6 +80,27 @@ def _row(*widgets):
     for widget in widgets:
         line.addWidget(widget)
     return line
+
+
+def _toolbar(title, *actions):
+    """次要操作離開表單主軸，與同組標題靠兩側對齊。"""
+    line = _row(title)
+    line.addStretch(1)
+    for button in actions:
+        button.setObjectName("nav")
+        line.addWidget(button)
+    return line
+
+
+def _issues(one, many, pending):
+    """兩個場數共用的缺件只列一次；先處理單場才需考慮多場。"""
+    extra = [msg for msg in many if msg not in one]
+    return [("單場缺件", one), ("多場另需", extra), ("樣本待驗證", pending)]
+
+
+def _localize(message):
+    """僅在畫面翻譯狀態代碼，原始代碼保留於提示文字與檔案。"""
+    return re.sub(r"[A-Z][A-Z_0-9]+", lambda m: _page_name(m.group()), message)
 
 
 class _Paragraph(QLabel):
@@ -103,6 +127,14 @@ def _label(text="", role=""):
     label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
     label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     return label
+
+
+def _role(widget, name):
+    """只在狀態真的改變時重算 QSS，以免重整時出現閃動。"""
+    if widget.objectName() != name:
+        widget.setObjectName(name)
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
 
 
 def _heading(text, role="section"):
@@ -139,7 +171,7 @@ def _number(low, high, value, suffix="", precision=None):
 
 
 def _combo(items):
-    box = QComboBox()
+    box = Choice()
     for key, title in items.items():
         box.addItem(title, key)
     return box
@@ -147,6 +179,167 @@ def _combo(items):
 
 def _choose(box, value):
     box.setCurrentIndex(box.findData(value))
+
+
+class _Steps(QTabBar):
+    """四個原生頁籤等分欄寬。完成記號依資料判斷，不依最後停留的頁碼。"""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.done = (False,) * 4
+        self.setUsesScrollButtons(False)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setExpanding(True)
+        self._hovered = -1
+
+    def tabSizeHint(self, index):
+        return QSize(80, max(42, self.fontMetrics().height() + 16))
+
+    def sizeHint(self):
+        # 頁籤個別寬度會被 Qt 快取。依容器回報總寬，再由 setExpanding 等分。
+        return QSize(self.parentWidget().width(), self.tabSizeHint(0).height())
+
+    def minimumSizeHint(self):
+        return QSize(80 * max(1, self.count()), self.tabSizeHint(0).height())
+
+    def mouseMoveEvent(self, event):
+        super().mouseMoveEvent(event)
+        self._hovered = self.tabAt(event.position().toPoint())
+        self.update()
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self._hovered = -1
+        self.update()
+
+    def paintEvent(self, event):
+        # 使用原生 tabRect 保留鍵盤、輔助工具和命中區，換主題時直接取目前色票。
+        c = colors(self)
+        p = QPainter(self)
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.fillRect(self.rect(), QColor(c.background))
+            for i in range(self.count()):
+                box = self.tabRect(i)
+                current = i == self.currentIndex()
+                color = QColor(c.primary if current or self.done[i] or self._hovered == i else c.muted)
+                if self._hovered == i:
+                    p.fillRect(box, QColor(c.surface))
+                elif current:
+                    p.fillRect(box, QColor(c.wash))
+                line = 3 if current else 1
+                p.fillRect(
+                    box.left(),
+                    box.bottom() + 1 - line,
+                    box.width(),
+                    line,
+                    QColor(c.primary if current else c.rule),
+                )
+                if self.hasFocus() and current:
+                    p.setPen(QPen(QColor(c.primary), 1.5))
+                    p.drawRect(box.adjusted(2, 2, -2, -2))
+                p.setPen(color)
+                center = box.center()
+                if self.done[i] and not current:
+                    p.setPen(QPen(color, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                    pt = QPointF(center.x() - 20, center.y() + 4)
+                    p.drawLine(pt - QPointF(4, 4), pt)
+                    p.drawLine(pt, pt + QPointF(9, -10))
+                else:
+                    number = QFont("Georgia")
+                    number.setPixelSize(16)
+                    number.setItalic(True)
+                    p.setFont(number)
+                    p.drawText(box.translated(-20, 0), Qt.AlignmentFlag.AlignCenter, f"{i + 1:02d}")
+                font = QFont(self.font())
+                font.setBold(current)
+                p.setFont(font)
+                p.drawText(box.translated(13, 0), Qt.AlignmentFlag.AlignCenter, self.tabText(i))
+        finally:
+            p.end()
+
+
+class _ImportMark(QWidget):
+    """圖版上的匯入指示，保持軌道與球體的識別，與可框選的原圖分離。"""
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(96, 86)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        try:
+            c = colors(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setPen(QPen(QColor(c.primary), 1.5))
+            p.drawRect(QRectF(22, 14, 52, 58))
+            p.translate(48, 43)
+            p.rotate(-32)
+            p.drawEllipse(QPointF(), 43, 10)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(c.illustration))
+            p.drawEllipse(QPointF(), 16, 16)
+            p.setPen(QPen(QColor(c.surface), 1.6))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawArc(QRectF(-43, -10, 86, 20), 248 * 16, 44 * 16)
+        finally:
+            p.end()
+
+
+class _SampleCanvas(Canvas):
+    """可接受單張本機 PNG 的圖版。匯入與拖放共用同一條解碼和識別來源路徑。"""
+
+    fileDropped = Signal(object)
+
+    def __init__(self):
+        super().__init__()
+        self.set_empty_message("")
+        self.setAcceptDrops(True)
+        self.dragging = False
+
+    @staticmethod
+    def _local_png(event):
+        urls = event.mimeData().urls()
+        if len(urls) == 1 and urls[0].isLocalFile() and not urls[0].host():
+            file = Path(urls[0].toLocalFile())
+            if file.suffix.casefold() == ".png":
+                return file
+        return None
+
+    def dragEnterEvent(self, event):
+        if self._local_png(event) and event.possibleActions() & Qt.DropAction.CopyAction:
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
+            self.dragging = True
+            self.update()
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, event):
+        self.dragging = False
+        self.update()
+        event.accept()
+
+    def dropEvent(self, event):
+        self.dragging = False
+        self.update()
+        file = self._local_png(event)
+        if file and event.possibleActions() & Qt.DropAction.CopyAction:
+            # 永遠只讀檔案，明確要求複製避免檔案管理員將拖曳誤認為移動。
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
+            self.fileDropped.emit(file)
+        else:
+            event.ignore()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.dragging:
+            p = QPainter(self)
+            p.setPen(QPen(QColor(colors(self).primary), 3, Qt.PenStyle.DashLine))
+            p.drawRect(self.rect().adjusted(3, 3, -3, -3))
+            p.end()
 
 
 class Editor(QDialog):
@@ -168,6 +361,7 @@ class Editor(QDialog):
         self._revision = 0
         self._closed = False
         self._busy = False
+        self._connected = False
         self._preview_job = None
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="calibration")
         self._finished.connect(self._receive, Qt.ConnectionType.QueuedConnection)
@@ -199,46 +393,53 @@ class Editor(QDialog):
     def _build(self):
         self.setWindowTitle("關卡校準精靈  ·  唯讀編輯")
         area = self.screen().availableGeometry()
-        self.resize(min(1100, area.width() - 24), min(825, area.height() - 48))
+        self.resize(min(1070, area.width() - 24), min(800, area.height() - 48))
         root = QVBoxLayout(self)
-        root.setContentsMargins(20, 14, 20, 12)
-        root.setSpacing(9)
+        root.setContentsMargins(30, 18, 30, 18)
+        root.setSpacing(16)
+        self._compact = None
         self.burst = _button("暫存 5 秒", self._toggle_burst)
         self.capture = _button("擷取", lambda: self.captureRequested.emit())
+        self.import_button = _button("匯入 PNG", self._import)
         self.export = _button("另存原圖", self._export)
         self.export.setEnabled(False)
-        self.history = QComboBox()
+        self.history = Choice()
         self.history.setPlaceholderText("尚無樣本")
         self.history.setMinimumContentsLength(7)
-        self.history.setSizeAdjustPolicy(
-            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
-        )
+        self.history.setSizeAdjustPolicy(Choice.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.history.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.history.currentIndexChanged.connect(self._show_index)
         # 頁眉只放取樣工具；截圖選單跟著左欄，設定與驗證固定在右欄。
-        top = _row(_heading("關卡校準", "title"))
-        top.setSpacing(10)
+        self.folio = _heading("01  /  04", "folio")
+        top = _row(_heading("關卡校準", "title"), self.folio)
+        top.setSpacing(12)
         top.addStretch(1)
+        self.readonly_label = _heading("唯讀編輯", "sub")
+        top.addWidget(self.readonly_label)
         top.addWidget(self.capture)
         top.addWidget(self.burst)
-        top.addWidget(_button("匯入 PNG", self._import))
+        top.addWidget(self.import_button)
         top.addWidget(self.export)
         root.addLayout(top)
         root.addWidget(_rule("blackRule"))
         body = QHBoxLayout()
-        body.setSpacing(15)
+        body.setSpacing(24)
         root.addLayout(body, 1)
         left = QVBoxLayout()
-        left.setSpacing(8)
-        body.addLayout(left, 6)
-        self.figure = _heading("FIG.", "kicker")
+        left.setSpacing(12)
+        body.addLayout(left, 53)
+        self.figure = _heading("取樣畫面", "mint")
+        self.figure.setMinimumWidth(self.figure.fontMetrics().horizontalAdvance("調整按鈕搜尋區") + 4)
+        self.figure.setMinimumHeight(42)
         self.source = _heading("", "sub")
-        self.canvas = Canvas()
+        self.canvas = _SampleCanvas()
+        self.canvas.fileDropped.connect(self._import_file)
         self.canvas.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.canvas.marked.connect(self._mark)
         self.canvas.cursorMoved.connect(self._cursor)
-        self.coord = _heading("", "sub")
-        self.coord.setMinimumWidth(90)
+        self._empty_canvas()
+        self.coord = _heading("", "mono")
+        self.coord.setMinimumWidth(98)
         self.coord.setAlignment(Qt.AlignmentFlag.AlignRight)
         left.addLayout(_row(self.figure, self.history, self.source))
         left.addWidget(self.canvas, 1)
@@ -249,16 +450,19 @@ class Editor(QDialog):
         left.addLayout(_row(self.legend, self.coord))
         body.addWidget(_rule("vertical"))
         right = QVBoxLayout()
-        right.setSpacing(8)
-        body.addLayout(right, 5)
+        right.setSpacing(12)
+        body.addLayout(right, 47)
+        self._columns = (left, right)
         self.tabs = QTabWidget()
         self.tabs.setMinimumWidth(350)
+        self.steps = _Steps(self.tabs)
+        self.tabs.setTabBar(self.steps)
         right.addWidget(self.tabs, 1)
         self._settings_tab()
         self._template_tab()
         self._gesture_tab()
         self._validate_tab()
-        self.tabs.currentChanged.connect(self._refresh)
+        self.tabs.currentChanged.connect(self._change_step)
         self.feedback_rule = _rule()
         right.addWidget(self.feedback_rule)
         self.feedback_title = _heading("試辨識", "mint")
@@ -266,14 +470,62 @@ class Editor(QDialog):
         self.feedback.setMinimumHeight(36)
         right.addLayout(_row(self.feedback_title, self.feedback))
         root.addWidget(_rule())
-        self.folio = _heading("01  /  04", "folio")
         self.notice = _label(role="sub")
         self.notice.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.save_button = _button("儲存設定", self._save_as, True)
-        footer = _row(self.folio, self.notice, _button("關閉", self.reject), self.save_button)
-        footer.setSpacing(12)
+        self.save_button = _button("儲存設定", self._save_as)
+        self.back = _button("上一步", lambda: self.tabs.setCurrentIndex(self.tabs.currentIndex() - 1))
+        self.advance = _button(
+            "下一步，選取特徵", lambda: self.tabs.setCurrentIndex(self.tabs.currentIndex() + 1), True
+        )
+        close = _button("關閉", self.reject)
+        close.setObjectName("nav")
+        footer = _row(close, self.notice, self.back, self.save_button, self.advance)
+        footer.setSpacing(10)
         footer.setStretch(1, 1)
         root.addLayout(footer)
+        self.set_connected(False)
+
+    def resizeEvent(self, event):
+        """緊湊視窗先收斂空隙，不縮字級及輸入欄位。長表單仍可獨立捲動。"""
+        super().resizeEvent(event)
+        compact = self.height() < 720
+        if compact == self._compact:
+            return
+        self._compact = compact
+        self.layout().setContentsMargins(*((24, 12, 24, 12) if compact else (30, 18, 30, 18)))
+        self.layout().setSpacing(10 if compact else 16)
+        for column in self._columns:
+            column.setSpacing(8 if compact else 12)
+        for index in range(self.tabs.count()):
+            form = self.tabs.widget(index).widget().layout()
+            form.setVerticalSpacing(8 if compact else 10)
+            form.setContentsMargins(2, 12 if compact else 18, 8, 8 if compact else 12)
+
+    def _empty_canvas(self):
+        """空畫布可直接取樣。控制項疊在留白層，不參與原圖座標換算。"""
+        layer = QVBoxLayout(self.canvas)
+        layer.setContentsMargins(0, 0, 0, 0)
+        self.empty = QWidget()
+        layer.addWidget(self.empty)
+        center = QVBoxLayout(self.empty)
+        center.setSpacing(12)
+        center.addStretch(1)
+        center.addWidget(_ImportMark(), 0, Qt.AlignmentFlag.AlignHCenter)
+        self.empty_import = _button("匯入 PNG", self._import, True)
+        self.empty_import.setMinimumWidth(128)
+        self.empty_capture = _button("擷取目前畫面", self.capture.click)
+        actions = _row(self.empty_import, self.empty_capture)
+        actions.insertStretch(0, 1)
+        actions.addStretch(1)
+        center.addLayout(actions)
+        center.addWidget(_heading("或拖放一張原始 PNG 到這裡", "sub"), 0, Qt.AlignmentFlag.AlignHCenter)
+        center.addStretch(1)
+
+    def _change_step(self):
+        """換步驟時從表單頂端開始，不把按鈕留在已隱藏的頁面上。"""
+        self.tabs.currentWidget().verticalScrollBar().setValue(0)
+        self.notice.clear()
+        self._refresh()
 
     def _tab(self, title):
         # 低高度筆電及高 DPI 下，右側可以獨立捲動，預覽與儲存永遠可見。
@@ -281,10 +533,11 @@ class Editor(QDialog):
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidgetResizable(True)
         panel = QWidget()
+        panel.setObjectName("paper")
         form = QFormLayout(panel)
-        form.setContentsMargins(1, 12, 10, 9)
-        form.setHorizontalSpacing(12)
-        form.setVerticalSpacing(8)
+        form.setContentsMargins(2, 18, 8, 12)
+        form.setHorizontalSpacing(14)
+        form.setVerticalSpacing(10)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         scroll.setWidget(panel)
@@ -292,17 +545,22 @@ class Editor(QDialog):
         return form
 
     def _settings_tab(self):
-        form = self._tab("01  關卡")
+        form = self._tab("關卡")
+        form.addRow(_heading("設定關卡與起點"))
         p = self.profile
         self.name = QLineEdit(p.name)
         self.name.setPlaceholderText("關卡或隊伍名稱")
         self.package = QLineEdit(p.package)
-        self.package.setPlaceholderText("遊戲前景套件")
+        self.package.setPlaceholderText("連接雷電後自動帶入")
         self.entry = _combo({"TURN_READY": "戰鬥中", "QUEST_LIST": "關卡清單"})
         self.entry.setToolTip("第一次可從戰鬥中開始。若從清單開始，請先開啟指定關卡清單。")
         _choose(self.entry, p.start)
         form.addRow("關卡名稱", self.name)
+        self.name_hint = _label("儲存前請先命名。", "sub")
+        form.addRow("", self.name_hint)
         form.addRow("套件名稱", self.package)
+        self.package_hint = _label(role="sub")
+        form.addRow("", self.package_hint)
         form.addRow("起始位置", self.entry)
         self.quest = _combo({"": "尚未確認", "FRIEND_LIST": "選擇好友", "START_READY": "出擊確認"})
         # 原本沒有經過的頁面不建立對應轉移，避免誤走示範路線。
@@ -337,6 +595,7 @@ class Editor(QDialog):
             self.results.setValue(sum(state.startswith("RESULT_") for state in p.route))
         # 單場從戰鬥開始不需填路線。收合只切換可見性，保留所有已確認的後繼頁面。
         self.route_toggle = QPushButton()
+        self.route_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
         self.route_toggle.setAutoDefault(False)
         self.route_toggle.setCheckable(True)
         self.route_toggle.setObjectName("nav")
@@ -367,14 +626,22 @@ class Editor(QDialog):
         self.results.valueChanged.connect(self._sync_settings)
         self.name.textChanged.connect(self._sync_settings)
         self.package.textChanged.connect(self._sync_settings)
-        form.addRow(_button("建立模板", lambda: self.tabs.setCurrentIndex(1), True))
 
     def _toggle_route(self, expanded):
         self.route_toggle.setText(("−  " if expanded else "＋  ") + "清單與再戰路線")
         self.route_panel.setVisible(expanded)
 
     def _template_tab(self):
-        form = self._tab("02  辨識")
+        form = self._tab("辨識")
+        self.manage = _button("管理模板", lambda: None)
+        menu = QMenu(self.manage)
+        menu.addAction("新增阻擋頁", self._add_blocked)
+        menu.addSeparator()
+        self.remove_target = menu.addAction("移除目標", self._remove_target)
+        self.remove_guard = menu.addAction("移除最後核對", self._remove_guard)
+        self.remove_page = menu.addAction("移除此頁", self._remove_page)
+        self.manage.setMenu(menu)
+        form.addRow(_toolbar(_heading("框選辨識特徵"), self.manage))
         self.state = _combo({key: value[0] for key, value in STATES.items()})
         for name in sorted(self.profile.pages):
             if name not in STATES:
@@ -383,7 +650,7 @@ class Editor(QDialog):
         form.addRow("取樣時機", self.state)
         self.hint = _label(role="sub")
         form.addRow(self.hint)
-        self.tool = QComboBox()
+        self.tool = Choice()
         self.tool.addItem("①  框頁面特徵", "anchor")
         self.tool.addItem("②  框按鈕或提示", "target")
         self.tool.addItem("③  框允許點擊區", "allowed")
@@ -391,26 +658,34 @@ class Editor(QDialog):
         self.tool.addItem("調整按鈕搜尋區", "target_search")
         self.tool.addItem("＋ 新增固定核對特徵", "guard")
         form.addRow("框選工具", self.tool)
-        self.friend_index = QComboBox()
+        self.friend_index = Choice()
         self.friend_label = QLabel("好友順位")
-        self.remove_target = _button("移除目標", self._remove_target)
-        self.remove_guard = _button("移除最後核對", self._remove_guard)
         form.addRow(self.friend_label, self.friend_index)
-        form.addRow(_row(self.remove_target, self.remove_guard))
-        self.details = _label(role="sub")
-        form.addRow(self.details)
         self.tool.setToolTip("在左圖按住滑鼠拖曳。搜尋區預設向外加 8 px。修改模板會重設本頁驗證紀錄。")
         self.threshold = _number(0.01, 1.0, 0.9, "", 2)
         self.gap = _number(0.01, 1.0, 0.05, "", 2)
         self.threshold.setToolTip("最低相似度。修改門檻會重設本頁驗證紀錄。")
         self.gap.setToolTip("最佳與次佳位置需要的最小分差。修改門檻會重設本頁驗證紀錄。")
         form.addRow(_row(QLabel("相似門檻"), self.threshold, QLabel("最小分差"), self.gap))
-        self.scores = _label()
-        form.addRow(self.scores)
-        form.addRow(
-            _row(_button("新增阻擋頁", self._add_blocked), _button("移除此頁", self._remove_page))
-        )
-        form.addRow(_button("設定拖曳", lambda: self.tabs.setCurrentIndex(2), True))
+        self.feature_rule = _rule()
+        form.addRow(self.feature_rule)
+        self.feature_title = _heading("模板與搜尋區", "controlLabel")
+        form.addRow(self.feature_title)
+        # 將欄名和實測數值分欄；等寬字可讓框選座標、分數保持對齊。
+        self.detail_labels = _heading("", "mono")
+        self.detail_labels.setMinimumWidth(80)
+        self.details = _heading("", "mono")
+        form.addRow(_row(self.detail_labels, self.details))
+        self.score_labels = _heading("", "mono")
+        self.score_labels.setMinimumWidth(80)
+        self.scores = _heading("", "mono")
+        self.comparison = _heading("", "mono")
+        for label in (self.detail_labels, self.score_labels):
+            label.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+        for label in (self.details, self.scores, self.comparison):
+            label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        form.addRow(_row(self.score_labels, self.scores, self.comparison))
         self.state.currentIndexChanged.connect(self._change_page)
         self.tool.currentIndexChanged.connect(self._change_tool)
         self.friend_index.currentIndexChanged.connect(self._change_tool)
@@ -418,15 +693,16 @@ class Editor(QDialog):
         self.gap.valueChanged.connect(self._change_threshold)
 
     def _gesture_tab(self):
-        form = self._tab("03  拖曳")
+        form = self._tab("拖曳")
+        self.undo_area = _button("移除最近禁區", self._undo_area)
+        self.clear_drag = _button("清空設定", self._clear_drag)
+        self.clear_drag.setToolTip("清空本頁拖曳安全區、起點和禁區。")
+        form.addRow(_toolbar(_heading("設定手指拖曳"), self.undo_area, self.clear_drag))
         g = self.profile.strategy
         self.draw = _combo({"safe": "①  框拖曳安全區", "start": "②  點手指起點", "avoid": "③  加入禁區"})
         form.addRow("標記", self.draw)
         self.geometry_hint = _label(role="sub")
         form.addRow(self.geometry_hint)
-        form.addRow(
-            _row(_button("移除最近禁區", self._undo_area), _button("清空拖曳設定", self._clear_drag))
-        )
         self.mode = _combo({"fixed": "固定角度", "range": "範圍取樣"})
         _choose(self.mode, g.mode if g else "fixed")
         self.angle = _number(-360, 360, g.angle if g else 0, "°", 2)
@@ -438,17 +714,18 @@ class Editor(QDialog):
         self.project.setChecked(g is not None and g.projection is not None)
         self.offset = _number(-360, 360, g.projection if self.project.isChecked() else 180, "°", 2)
         form.addRow("策略", self.mode)
-        form.addRow("角度／下限", self.angle)
+        self.angle_label = _heading("角度", "")
+        form.addRow(self.angle_label, self.angle)
         form.addRow("範圍上限", self.high)
         form.addRow("亂數種子", self.seed)
         form.addRow("長度", self.length)
         form.addRow("時間", self.duration)
-        form.addRow(self.project, self.offset)
-        self.line_info = _label()
+        form.addRow(self.project)
+        form.addRow("預估偏移角", self.offset)
+        self.line_info = _label(role="mono")
         form.addRow(self.line_info)
         self.angle.setToolTip("手指向右為 0°，向下為 90°。預覽取第 1 場第 1 回合。")
         self.project.setToolTip("彈射預估偏移角僅供預覽，請依實測調整。")
-        form.addRow(_button("驗證樣本", lambda: self.tabs.setCurrentIndex(3), True))
         self.draw.currentIndexChanged.connect(self._refresh)
         self.mode.currentIndexChanged.connect(self._refresh)
         self.project.toggled.connect(self._refresh)
@@ -456,20 +733,44 @@ class Editor(QDialog):
             spin.valueChanged.connect(self._refresh)
 
     def _validate_tab(self):
-        form = self._tab("04  驗證")
+        form = self._tab("驗證")
         self.validating = _label(role="section")
         form.addRow(_row(self.validating, _button("更換頁面", lambda: self.tabs.setCurrentIndex(1))))
-        self.positive = _button("標為正例", lambda: self._sample(True), True)
+        self.positive = _button("標為正例", lambda: self._sample(True))
         self.negative = _button("標為反例", lambda: self._sample(False))
         self.positive.setToolTip("不同時點、符合本頁特徵的截圖。模板來源和重複圖片不列入。")
         self.negative.setToolTip("相似但不應辨識為本頁的截圖。每頁建議正、反例各兩張。")
         form.addRow(_row(self.positive, self.negative))
         self.sample_info = _label(role="mint")
-        self.summary = _label()
+        self.sample_hint = _label(role="sub")
+        self.issue_rows = []
         form.addRow(self.sample_info)
-        self.review_label = _heading("缺件與待驗證")
+        form.addRow(self.sample_hint)
+        form.addRow(_rule())
+        self.review_label = _heading("驗證完成", "mint")
+        self.review_label.hide()
         form.addRow(self.review_label)
-        form.addRow(self.summary)
+        # 每組只顯示一個可回跳的修正入口；完整問題保留在下方。
+        for i in range(3):
+            title = _heading("", "controlLabel")
+            jump = _button("", lambda checked=False, index=i: self._resolve_issue(index))
+            summary = _label(role="sub")
+            form.addRow(_toolbar(title, jump))
+            form.addRow(summary)
+            self.issue_rows.append((title, jump, summary))
+            for widget in (title, jump, summary):
+                widget.hide()
+
+    def _resolve_issue(self, index):
+        """只切換頁面與框選工具。跳到缺件不套用任何自動校準或操作。"""
+        _, jump, summary = self.issue_rows[index]
+        step = jump.property("step")
+        state = jump.property("state")
+        self.tabs.setCurrentIndex(step)
+        if step == 0 and "後繼頁面" in summary.toolTip():
+            self.route_toggle.setChecked(True)
+        if step == 1 and state and self.state.findData(state) >= 0:
+            _choose(self.state, state)
 
     def _extra_page(self, name):
         self.state.addItem(_page_name(name), name)
@@ -645,8 +946,12 @@ class Editor(QDialog):
         state = self.state.currentData()
         if (
             state in self.profile.pages
-            and QMessageBox.question(self, "移除模板", f"確定移除 {state} 的所有模板與樣本驗證紀錄？")
-            == QMessageBox.StandardButton.Yes
+            and ReviewDialog(
+                self,
+                "移除模板",
+                f"確定移除「{_page_name(state)}」的所有模板與樣本驗證紀錄？",
+                action="移除模板",
+            ).ask()
         ):
             del self.profile.pages[state]
             self._change_page()
@@ -716,14 +1021,26 @@ class Editor(QDialog):
 
     def _gesture(self):
         ranged = self.mode.currentData() == "range"
-        for control in (self.high, self.seed):
+        self.angle_label.setText("角度下限" if ranged else "手指角度")
+        for control, visible in (
+            (self.high, ranged),
+            (self.seed, ranged),
+            (self.offset, self.project.isChecked()),
+        ):
             # 固定角度不需要範圍或種子，切換時仍保留原始設定值。
             form = control.parentWidget().layout()
-            if form.isRowVisible(control) != ranged:
-                form.setRowVisible(control, ranged)
+            if form.isRowVisible(control) != visible:
+                form.setRowVisible(control, visible)
         self.offset.setEnabled(self.project.isChecked())
-        self.geometry_hint.setVisible(bool(self._safe or self._start or self._forbidden))
-        self.geometry_hint.setText(f"安全區  {self._safe or '—'}　禁區 {len(self._forbidden)} 個")
+        self.undo_area.setVisible(bool(self._forbidden))
+        self.clear_drag.setVisible(bool(self._safe or self._start or self._forbidden))
+        self.geometry_hint.setText(
+            "先框出完整的可拖曳區域。"
+            if not self._safe
+            else "在安全區內點一下，設定手指起點。"
+            if not self._start
+            else f"安全區  {self._safe}　禁區 {len(self._forbidden)} 個"
+        )
         self.geometry_hint.setToolTip(f"手指起點  {self._start or '未指定'}")
         self.profile.strategy = None
         if self._start is None or self._safe is None:
@@ -750,9 +1067,61 @@ class Editor(QDialog):
         self.line_info.setText(f"手指拖曳  {gesture.start} → {gesture.end}  ·  {gesture.angle:.2f}°")
         return gesture
 
+    def _sample_controls(self):
+        """只留下實際可用的取樣入口。離線時仍可編輯舊設定與匯入檔案。"""
+        loaded = self.image is not None
+        self.empty.setVisible(not loaded)
+        self.empty_capture.setVisible(self._connected)
+        self.burst.setVisible(self._connected)
+        self.capture.setVisible(loaded and self._connected)
+        self.import_button.setVisible(loaded)
+        self.export.setVisible(loaded)
+        self.readonly_label.setVisible(not loaded and not self._connected)
+
+    def _guide_step(self, tab):
+        """各步驟不因未填完而鎖定。缺漏在欄位旁提示，實際儲存仍走原本的檢查。"""
+        self._sample_controls()
+        self.name.setToolTip(self.profile.name)
+        self.name_hint.setVisible(not self.profile.name and bool(self.profile.size[0]))
+        package = self.profile.package
+        invalid = package and not re.fullmatch(r"[A-Za-z]\w*(?:\.\w+)+", package, re.ASCII)
+        self.package_hint.setText(
+            "格式應類似 com.example.game。" if invalid else "離線可留白，實機操作前須綁定套件。"
+        )
+        self.package_hint.setVisible(not package or bool(invalid))
+        _role(self.package_hint, "warning" if invalid else "sub")
+        self.back.setVisible(tab > 0)
+        self.advance.setVisible(tab < 3)
+        if tab < 3:
+            self.advance.setText(("下一步，選取特徵", "下一步，設定拖曳", "下一步，驗證樣本")[tab])
+        self.advance.setEnabled(bool(self.profile.size[0]))
+        self.advance.setToolTip("請先匯入 PNG 或擷取畫面。" if not self.advance.isEnabled() else "")
+        # 保存按鈕各步驟都能使用，只在最後一步成為主要操作。
+        _role(self.save_button, "primary" if tab == 3 and self.image is not None else "outline")
+        _role(self.advance, "primary" if self.image is not None else "outline")
+        if tab == 1:
+            action = {
+                "anchor": "框選頁面特徵",
+                "target": "框選可出手提示"
+                if self.state.currentData() == "TURN_READY"
+                else "框選目標按鈕",
+                "allowed": "框選點擊區",
+                "anchor_search": "調整頁面搜尋區",
+                "target_search": "調整按鈕搜尋區",
+                "guard": "框選核對特徵",
+            }[self.tool.currentData()]
+        elif tab == 2:
+            action = {"safe": "框選安全區", "start": "點選手指起點", "avoid": "框選禁區"}[
+                self.draw.currentData()
+            ]
+        else:
+            action = "取樣畫面" if tab == 0 else "驗證樣本"
+        self.figure.setText(action)
+
     def _refresh(self):
         self._revision += 1
         tab = self.tabs.currentIndex()
+        self._guide_step(tab)
         self.folio.setText(f"{tab + 1:02d}  /  {self.tabs.count():02d}")
         state = self.state.currentData()
         page = self.profile.pages.get(state)
@@ -768,57 +1137,77 @@ class Editor(QDialog):
         self.legend.setVisible(has_image and (bool(page) or tab == 2))
         self.available.setVisible(bool(self.profile.size[0]))
         self.hint.setVisible(has_image)
-        self.details.setVisible(bool(page))
+        for widget in (self.feature_title, self.feature_rule, self.detail_labels, self.details):
+            widget.setVisible(bool(page))
         self.positive.setEnabled(has_image and bool(page))
         self.negative.setEnabled(has_image and bool(page))
         self.sample_info.setVisible(bool(page))
-        self.review_label.setVisible(bool(self.profile.size[0]))
-        self.summary.setVisible(bool(self.profile.size[0]))
         self.save_button.setEnabled(bool(self.profile.size[0]))
         canvas = self.canvas
         canvas.select_tool(
             {1: "rect", 2: "point" if self.draw.currentData() == "start" else "rect"}.get(tab, "")
+            if has_image
+            else ""
         )
         canvas.focus_state = "TURN_READY" if tab == 2 else state
         canvas.recognition = None
         canvas.marks = []
         canvas.pin = canvas.gesture = canvas.projection = None
         gesture = self._gesture()
+        self._gesture_ready = gesture is not None
         if tab == 2 or tab == 3 and state == "TURN_READY":
             if self._safe:
-                canvas.marks.append((self._safe, "#ddb9ff"))
-            canvas.marks.extend((box, "#ff637f") for box in self._forbidden)
+                canvas.marks.append((self._safe, "allowed"))
+            canvas.marks.extend((box, "forbidden") for box in self._forbidden)
             canvas.pin = self._start
             canvas.gesture = gesture
             canvas.projection = self.offset.value() if self.project.isChecked() else None
         elif page and page.allowed:
-            canvas.marks.append((page.allowed, "#ddb9ff"))
+            canvas.marks.append((page.allowed, "allowed"))
+        self.remove_page.setVisible(bool(page))
         self.remove_target.setVisible(bool(page and page.targets))
         self.remove_target.setEnabled(
             bool(page and self.friend_index.currentIndex() < len(page.targets))
         )
         self.remove_guard.setVisible(bool(page and page.guards))
-        self.validating.setText(self.state.currentText())
+        self.validating.setText(self.state.currentText() + "　樣本驗證")
         if page:
             template = self._template()
-            lines = [f"頁面特徵  {page.anchor.box}"]
+            lines = [("頁面特徵", str(page.anchor.box))]
             if template:
                 if template is not page.anchor:
-                    lines.append(f"目標  {template.box}")
-                lines.append(f"搜尋區  {template.search}")
+                    lines.append(("目標", str(template.box)))
+                lines.append(("搜尋區", str(template.search)))
             if page.allowed:
-                lines.append(f"可點擊區  {page.allowed}")
+                lines.append(("可點擊區", str(page.allowed)))
             if page.guards:
-                lines.append(f"固定核對 {len(page.guards)} 個")
-            self.details.setText("\n".join(lines))
+                lines.append(("固定核對", f"{len(page.guards)} 個"))
+            self.detail_labels.setText("\n".join(field for field, value in lines))
+            self.details.setText("\n".join(value for field, value in lines))
             self.sample_info.setText(
                 f"正例 {len(page.positive)}　反例 {len(page.negative)}　失敗 {len(page.failures)}"
+            )
+            remaining = [
+                f"{count} 張{kind}"
+                for count, kind in ((2 - len(page.positive), "正例"), (2 - len(page.negative), "反例"))
+                if count > 0
+            ]
+            self.sample_hint.setText(
+                "樣本未通過，請回到辨識重建模板。"
+                if page.failures
+                else "還需" + "、".join(remaining) + "。請使用其他時點的截圖。"
+                if remaining
+                else "本頁已通過驗證。"
             )
         else:
             self.details.clear()
             self.sample_info.clear()
-        self.scores.setText("")
+            self.sample_hint.setText("請回到辨識，先框選本頁的特徵。")
+        for label in (self.score_labels, self.scores, self.comparison):
+            label.clear()
+            label.setVisible(bool(has_image and page))
         self.feedback.setText("辨識中…" if has_image and self.profile.pages else "")
+        self.feedback.setMinimumHeight(self.feedback.fontMetrics().lineSpacing() * 2)
         canvas.update()
         self._debounce.start()
 
@@ -848,10 +1237,42 @@ class Editor(QDialog):
         p = self.profile
         self.available.setText(self._availability(one, many))
         # 詳細設定於儲存前集中顯示，驗證頁只列出尚須處理的項目。
-        missing = list(dict.fromkeys([*one, *many, *p.pending()]))
-        original = "\n".join(missing) if missing else "驗證完成"
-        self.summary.setToolTip(original)
-        self.summary.setText(re.sub(r"[A-Z][A-Z_0-9]+", lambda m: _page_name(m.group()), original))
+        pending = p.pending()
+        # 只在背景完整核對後才顯示已完成。多場路線缺件不阻擋單場校準。
+        self.steps.done = (
+            bool(p.size[0] and p.name and p.package)
+            and not any("前景套件" in msg or "後繼頁面" in msg for msg in one),
+            bool(p.pages)
+            and not any("特徵" in msg or "提示" in msg or "按鈕" in msg or "模板" in msg for msg in one),
+            self._gesture_ready and not any("設定錯誤" in msg for msg in one),
+            not one and not pending,
+        )
+        self.steps.update()
+        for i, label in enumerate(("關卡", "辨識", "拖曳", "驗證")):
+            self.tabs.setTabToolTip(i, label + "　" + ("已完成" if self.steps.done[i] else "待完成"))
+        self.review_label.setVisible(not one and not many and not pending)
+        for widgets, (caption, items) in zip(self.issue_rows, _issues(one, many, pending)):
+            for widget in widgets:
+                widget.setVisible(bool(items) and bool(p.size[0]))
+            if items:
+                title, jump, summary = widgets
+                title.setText(f"{caption}　{len(items)} 項")
+                original = "\n".join(items)
+                summary.setToolTip(original)
+                summary.setText(_localize(original))
+                # 這些分類僅用於導航。輸入資格一律依 Profile 與控制器的原始檢查。
+                first = items[0]
+                state = first.split()[0]
+                step = (
+                    2
+                    if "拖曳" in first
+                    else 1
+                    if self.state.findData(state) >= 0 and "後繼" not in first
+                    else 0
+                )
+                jump.setProperty("step", step)
+                jump.setProperty("state", state)
+                jump.setText("回到" + ("關卡", "辨識", "拖曳")[step] + "  →")
         if result is None:
             self.feedback.clear()
             return
@@ -862,8 +1283,10 @@ class Editor(QDialog):
             if hit.state == self.canvas.focus_state:
                 second = f"{hit.second_score:.3f}" if hit.second_score is not None else "—"
                 best = f"{hit.score:.3f}" if hit.score is not None else "—"
-                matches.append(f"{hit.role}　最佳 {best}　次佳 {second}")
-        self.scores.setText("\n".join(matches))
+                matches.append((hit.role, f"最佳 {best}", f"次佳 {second}"))
+        for i, label in enumerate((self.score_labels, self.scores, self.comparison)):
+            label.setText("\n".join(match[i] for match in matches))
+            label.setVisible(bool(matches))
         action = f"　預計點擊 {result.target}" if result.target else ""
         self.feedback.setToolTip(result.state)
         self.feedback.setText(f"{_page_name(result.state)}{action}\n{result.reason}")
@@ -875,7 +1298,8 @@ class Editor(QDialog):
         return f"單場  {single}　／　多場  {multi}"
 
     @staticmethod
-    def _summary(p, one, many):
+    def _summary(p):
+        """將欄名與內容拆開，過長關卡名稱可獨立折行。"""
         width, height = p.size
         orientation = "直向" if height > width else "橫向" if width > height else "正方形"
         strategy = "未設定"
@@ -886,24 +1310,19 @@ class Editor(QDialog):
             )
             strategy += f"　{g.length} px / {g.duration} ms"
         routes = [f"{key} → {'、'.join(value)}" for key, value in p.route.items()]
-        extra = sorted(set(many) - set(one))
-        lines = [
-            f"{p.name or '尚未命名'}　{width} × {height}　{orientation}",
-            f"套件  {p.package or '未綁定'}",
-            f"策略  {strategy}",
-            f"從 {p.start} 開始",
-            *routes,
-            (
-                f"\n共 {len(p.pages)} 頁，驗證正例 {sum(len(v.positive) for v in p.pages.values())} 張，"
-                f"反例 {sum(len(v.negative) for v in p.pages.values())} 張"
-            ),
-            "單場可用" if not one else "單場缺件",
-            *one,
-            "多場可用" if not many else "多場另需" if extra else "多場同樣缺上列項目",
-            *extra,
-            *p.pending(),
+        positive = sum(len(v.positive) for v in p.pages.values())
+        negative = sum(len(v.negative) for v in p.pages.values())
+        fields = [
+            ("關卡", p.name or "尚未命名"),
+            ("套件", p.package or "未綁定"),
+            ("畫面", f"{width} × {height} px　{orientation}"),
+            ("起點", "戰鬥中" if p.start == "TURN_READY" else _page_name(p.start)),
+            ("拖曳", strategy),
+            ("樣本", f"{len(p.pages)} 頁　正例 {positive} 張　反例 {negative} 張"),
         ]
-        return "\n".join(lines)
+        if routes:
+            fields.append(("路線", _localize("\n".join(routes))))
+        return fields
 
     def _sample(self, positive):
         image = self.image
@@ -979,6 +1398,8 @@ class Editor(QDialog):
         """由外層在綁定裝置後啟用讀取。舊截圖的編輯不需要 ADB。"""
         if not connected:
             self._end_burst()
+        self._connected = connected
+        self._sample_controls()
         for button, tip in (
             (self.capture, "擷取雷電當前畫面"),
             (self.burst, "連續擷取約 5 秒，樣本只保留在記憶體。"),
@@ -1064,7 +1485,12 @@ class Editor(QDialog):
         path, _ = QFileDialog.getOpenFileName(self, "匯入原始截圖", "", "PNG 圖片 (*.png)")
         if not path:
             return
-        filename = Path(path)
+        self._import_file(Path(path))
+
+    def _import_file(self, filename):
+        """檔案對話框與拖放都在背景讀取，沿用 PNG 校驗、尺寸與示範圖防護。"""
+        if self._busy or self._closed:
+            return
 
         def read():
             if filename.stat().st_size > 96 * 1024**2:
@@ -1097,6 +1523,8 @@ class Editor(QDialog):
 
     def _save_as(self):
         if self.profile.size == (0, 0) or not self.profile.name:
+            self.tabs.setCurrentIndex(0)
+            self.name.setFocus()
             self.notice.setText("請先輸入關卡名稱並選擇一張原始截圖。")
             return
         if self.profile.strategy is None and (self._safe or self._start or self._forbidden):
@@ -1113,25 +1541,12 @@ class Editor(QDialog):
 
         def choose_path(values):
             one, many = values
-            # 可能有多個結算或阻擋頁。摘要獨立捲動，讓取消與儲存保持在可視範圍。
-            box = QDialog(self)
-            box.setWindowTitle("儲存關卡設定")
-            box.resize(min(560, self.width()), min(590, self.height()))
-            content = QVBoxLayout(box)
-            content.addWidget(_label("儲存尚未完成的草稿？" if one else "確認本次校準設定"))
-            scroll = QScrollArea()
-            scroll.setWidgetResizable(True)
-            body = _label(self._summary(p, one, many))
-            body.setAlignment(Qt.AlignmentFlag.AlignTop)
-            body.setMargin(12)
-            scroll.setWidget(body)
-            content.addWidget(scroll, 1)
-            content.addLayout(
-                _row(_button("繼續編輯", box.reject), _button("選擇儲存位置", box.accept, True))
-            )
+            box = self.save_dialog(one, many)
             if box.exec() != QDialog.DialogCode.Accepted:
+                box.deleteLater()
                 self.notice.setText("已取消儲存。")
                 return
+            box.deleteLater()
             folder = Path("profiles/local")
             folder.mkdir(parents=True, exist_ok=True)
             filename = "".join(c if c.isalnum() else "_" for c in p.name)[:48]
@@ -1144,6 +1559,47 @@ class Editor(QDialog):
                 self.notice.setText("已取消儲存。")
 
         self._run(inspect, choose_path)
+
+    def save_dialog(self, one, many):
+        """確認摘要獨立捲動，路線很長時仍能看見編輯及儲存操作。"""
+        box = QDialog(self)
+        box.setWindowTitle("儲存關卡設定")
+        box.resize(min(570, self.width()), min(630, self.height() - 20))
+        content = QVBoxLayout(box)
+        content.setContentsMargins(26, 20, 26, 20)
+        content.setSpacing(16)
+        content.addWidget(_heading("儲存校準草稿" if one else "確認校準設定", "title"))
+        content.addWidget(_rule("blackRule"))
+        content.addWidget(_heading(self._availability(one, many), "mint"))
+        scroll = QScrollArea()
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        body = QWidget()
+        body.setObjectName("paper")
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(0, 2, 12, 6)
+        layout.setSpacing(12)
+        form = QFormLayout()
+        form.setHorizontalSpacing(28)
+        form.setVerticalSpacing(6)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        for key, value in self._summary(self.profile):
+            form.addRow(_heading(key, "sub"), _label(value))
+        layout.addLayout(form)
+        for title, items in _issues(one, many, self.profile.pending()):
+            if items:
+                layout.addLayout(_row(_heading(f"{title}　{len(items)} 項", "controlLabel"), _rule()))
+                info = _label(_localize("\n".join(items)), "sub")
+                info.setToolTip("\n".join(items))
+                layout.addWidget(info)
+        layout.addStretch()
+        scroll.setWidget(body)
+        content.addWidget(scroll, 1)
+        content.addWidget(_rule())
+        controls = _row(_button("繼續編輯", box.reject), _button("選擇儲存位置", box.accept, True))
+        controls.insertStretch(0, 1)
+        content.addLayout(controls)
+        return box
 
     def _save(self, path: Path):
         def done(_):

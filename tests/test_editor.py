@@ -8,8 +8,9 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, QPointF, Qt
-from PySide6.QtWidgets import QFileDialog
+from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
+from PySide6.QtGui import QDragEnterEvent, QDropEvent
+from PySide6.QtWidgets import QApplication, QFileDialog
 
 from ms_assistant.canvas import Canvas
 from ms_assistant.editor import Editor
@@ -57,7 +58,7 @@ def test_import_draw_verify_and_save(qtbot, monkeypatch, tmp_path, sample):
     editor.set_connected(False)
     assert not editor.capture.isEnabled() and not editor.burst.isEnabled()
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(png), ""))
-    editor._import()
+    qtbot.mouseClick(editor.empty_import, Qt.LeftButton)
     qtbot.waitUntil(lambda: editor.image is not None)
     editor.tabs.setCurrentIndex(1)
     editor._mark((10, 30, 40, 60))
@@ -96,6 +97,90 @@ def test_import_draw_verify_and_save(qtbot, monkeypatch, tmp_path, sample):
     assert plan(p.strategy, 1, 1).end == (140, 120)
     assert recognize(sample, p).state == "TURN_READY"
     assert recognize(negative, p).state != "TURN_READY"
+
+
+def test_empty_canvas_drop_and_read_only_capture(qtbot, tmp_path, sample):
+    """拖進圖版的 PNG 使用與檔案對話框相同的檢查，拒絕遠端來源與壞圖。"""
+    editor = Editor()
+    qtbot.addWidget(editor)
+    editor.resize(960, 640)
+    editor.show()
+    signals = []
+    editor.captureRequested.connect(lambda: signals.append(True))
+    assert editor.empty_import.isVisible() and not editor.empty_capture.isVisible()
+    editor.set_connected(True)
+    qtbot.mouseClick(editor.empty_capture, Qt.LeftButton)
+    assert signals == [True]
+    editor.set_connected(False)
+    assert not editor.empty_capture.isVisible()
+
+    def drop(url):
+        mime = QMimeData()
+        mime.setUrls([url])
+        pos = editor.canvas.rect().center()
+        args = (
+            Qt.DropAction.CopyAction,
+            mime,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        # 新版 Qt 已採用浮點事件座標，舊版仍只接受 QPoint。
+        try:
+            enter = QDragEnterEvent(QPointF(pos), *args)
+        except TypeError:
+            enter = QDragEnterEvent(pos, *args)
+        QApplication.sendEvent(editor.canvas, enter)
+        if not enter.isAccepted():
+            return False
+        event = QDropEvent(QPointF(pos), *args)
+        QApplication.sendEvent(editor.canvas, event)
+        return event.isAccepted()
+
+    path = tmp_path / "樣本 之一.PNG"
+    assert not drop(QUrl("https://example.invalid/test.png"))
+    assert not drop(QUrl.fromLocalFile(str(path.with_suffix(".jpg"))))
+    path.write_bytes(b"invalid png")
+    assert drop(QUrl.fromLocalFile(str(path)))
+    qtbot.waitUntil(lambda: not editor._busy)
+    assert editor.image is None and "失敗" in editor.notice.text()
+    path.write_bytes(cv2.imencode(".png", sample)[1].tobytes())
+    assert drop(QUrl.fromLocalFile(str(path)))
+    qtbot.waitUntil(lambda: editor.image is not None)
+    assert not editor.empty.isVisible() and editor.import_button.isVisible()
+    assert np.array_equal(editor.image, sample)
+    assert editor.name_hint.isVisible() and editor.package_hint.isVisible()
+    assert editor.advance.isEnabled() and path.exists()
+    editor.reject()
+
+
+def test_step_navigation_and_resize(qtbot, sample):
+    """完成標記必須依草稿內容決定；換尺寸不應改變頁籤寬度配比或底部操作。"""
+    editor = Editor(images=[sample], package="example.profile")
+    qtbot.addWidget(editor)
+    editor.name.setText("很長的關卡名稱" * 12)
+    editor.show()
+    for width, height in [(1070, 800), (960, 640), (1440, 900), (960, 640)]:
+        editor.resize(width, height)
+        qtbot.waitUntil(lambda: editor.steps.width() == editor.tabs.width())
+        assert editor.steps.tabRect(3).right() == editor.tabs.width() - 1
+        assert editor.advance.geometry().right() < editor.width()
+    qtbot.waitUntil(lambda: editor.steps.done[0])
+    assert not any(editor.steps.done[1:])
+    editor.advance.click()
+    assert editor.tabs.currentIndex() == 1
+    editor.advance.click()
+    assert editor.tabs.currentIndex() == 2
+    assert not editor.offset.isVisible()
+    editor.project.setChecked(True)
+    assert editor.offset.isVisible()
+    editor.advance.click()
+    assert editor.tabs.currentIndex() == 3
+    jump = editor.issue_rows[0][1]
+    qtbot.waitUntil(jump.isVisible)
+    jump.click()
+    assert editor.tabs.currentIndex() in (1, 2)
+    assert editor.profile.pages == {}
+    editor.reject()
 
 
 def test_editor_discards_incompatible_frames_and_limits_buffer(qtbot, sample):

@@ -10,50 +10,102 @@ from PySide6.QtWidgets import (
 
 from .canvas import Canvas
 from .device import Adb, devices, discover
-from .widgets import Async, button, row, text
+from .style import Choice
+from .widgets import Async, button, dialog_layout, row, text
 
 
 class Connection(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("連接雷電  ·  唯讀核對")
-        self.resize(780, 530)
+        self.resize(856, 552)
         self.jobs = Async(self)
         self.device = self.frame = None
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(20, 20, 20, 20)
+        outer = dialog_layout(self, "連接雷電", text("唯讀核對", "sub"))
+        self.setWindowTitle("連接雷電  ·  唯讀核對")
+        layout = QHBoxLayout()
+        layout.setSpacing(24)
+        outer.addLayout(layout, 1)
         self.preview = Canvas()
-        layout.addWidget(self.preview, 4)
+        self.preview.set_empty_message("選擇裝置以預覽")
+        layout.addWidget(self.preview, 42)
         side = QVBoxLayout()
-        side.setSpacing(12)
-        layout.addLayout(side, 6)
-        side.addWidget(text("連接雷電", "title"))
-        self.paths = QComboBox()
+        side.setSpacing(10)
+        layout.addLayout(side, 58)
+        self.paths = Choice()
+        self.paths.setAccessibleName("ADB 路徑")
         self.paths.setEditable(True)
+        self.paths.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.paths.lineEdit().setPlaceholderText("請指定 adb.exe")
         self.paths.setMinimumWidth(210)
         self.paths.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.paths.setMinimumContentsLength(22)
-        side.addWidget(text("01　ADB 路徑", "section"))
-        side.addLayout(row(self.paths, button("瀏覽", self.browse)))
-        self.targets = QComboBox()
-        self.targets.setMinimumContentsLength(20)
+        side.addLayout(row(text("01", "folio"), text("ADB 路徑", "section"), None))
+        self.browse_button = button("瀏覽", self.browse)
+        self._field(side, self.paths, self.browse_button)
+        side.addSpacing(6)
+        self.targets = Choice()
+        self.targets.setAccessibleName("雷電裝置")
+        self.targets.setMinimumWidth(210)
         self.targets.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
-        side.addWidget(text("02　裝置", "section"))
-        side.addLayout(row(self.targets, button("重新整理", self.refresh)))
-        self.info = text("正在尋找本機 ADB…", "sub", True)
+        side.addLayout(row(text("02", "folio"), text("雷電裝置", "section"), None))
+        self.refresh_button = button("重新整理", self.refresh)
+        self._field(side, self.targets, self.refresh_button)
+        side.addSpacing(4)
+        self.info = text("", "controlLabel", True)
+        self.hint = text("", "sub", True)
         self.package = text("", "mint", True)
         side.addWidget(self.info)
+        side.addWidget(self.hint)
         side.addWidget(self.package)
-        side.addStretch()
+        side.addStretch(1)
         self.confirm = button("確認並連接", self.accept, "primary")
-        self.confirm.setEnabled(False)
-        side.addLayout(row(None, button("取消", self.reject), self.confirm))
+        self.confirm.setMinimumWidth(130)
+        cancel = button("取消", self.reject, "nav")
+        cancel.setAutoDefault(False)
+        self.confirm.setAutoDefault(False)
+        side.addLayout(row(None, cancel, self.confirm))
+        self.clear()
+        self.info.setText("正在尋找本機 ADB…")
         self.targets.activated.connect(self.fetch)
         self.paths.currentTextChanged.connect(self.clear)
-        self.jobs.submit(discover, self.found, self.info.setText)
+        self.paths.lineEdit().returnPressed.connect(self.refresh_button.click)
+        self.jobs.submit(discover, self.found, self.failed)
         self.finished.connect(self.invalidate)
+
+    @staticmethod
+    def _field(layout, selector, action):
+        """兩列的輸入區與按鈕共用基線，長路徑在欄位內水平捲動。"""
+        action.setMinimumWidth(108)
+        action.setAutoDefault(False)
+        line = row(selector, action)
+        line.setStretch(0, 1)
+        layout.addLayout(line)
+
+    def _highlight(self, active):
+        """只強調下一個可用操作，不改動焦點或預設裝置。"""
+        for control in (self.browse_button, self.refresh_button, self.confirm):
+            role = "primary" if control is active else ""
+            if control.objectName() != role:
+                control.setObjectName(role)
+                control.style().unpolish(control)
+                control.style().polish(control)
+                control.update()
+
+    def _reset_preview(self):
+        """更換路徑或裝置後不可沿用舊預覽或舊連線的確認資格。"""
+        self.device = self.frame = None
+        self.confirm.setEnabled(False)
+        self.package.clear()
+        self.package.hide()
+        self.hint.hide()
+        self.preview.show_frame(None)
+        self._highlight(self.refresh_button if self.paths.currentText().strip() else self.browse_button)
+
+    def failed(self, message):
+        self._reset_preview()
+        self.refresh_button.setEnabled(bool(self.paths.currentText().strip()))
+        self.info.setText(message)
 
     def invalidate(self):
         self.jobs.version += 1
@@ -62,17 +114,21 @@ class Connection(QDialog):
         self.invalidate()
         self.targets.clear()
         self.targets.addItem("請選擇裝置", None)
-        self.confirm.setEnabled(False)
-        self.package.clear()
-        self.preview.show_frame(None)
-        self.info.setText("按「重新整理」列出裝置。")
+        self.targets.setEnabled(False)
+        self._reset_preview()
+        path = self.paths.currentText().strip()
+        self.paths.setToolTip(path)
+        self.refresh_button.setEnabled(bool(path))
+        self.info.setText("按「重新整理」列出裝置。" if path else "請先指定 adb.exe。")
 
     def found(self, paths):
         self.paths.addItems(paths)
         if paths:
             self.info.setText("確認路徑後按「重新整理」。")
         else:
-            self.info.setText("未找到 ADB。請瀏覽雷電安裝資料夾或 Android Platform Tools。")
+            self.info.setText("未找到 ADB")
+            self.hint.setText("請瀏覽雷電安裝資料夾或 Android Platform Tools。")
+            self.hint.show()
 
     def browse(self):
         path, _ = QFileDialog.getOpenFileName(self, "指定 ADB", "", "ADB (adb.exe)")
@@ -83,37 +139,51 @@ class Connection(QDialog):
     def refresh(self):
         self.clear()
         path = self.paths.currentText().strip()
+        if not path:
+            return
+        self._highlight(None)
+        self.refresh_button.setEnabled(False)
         self.info.setText("正在列舉裝置…")
-        self.jobs.submit(lambda: devices(path), self.listed, self.info.setText)
+        self.jobs.submit(lambda: devices(path), self.listed, self.failed)
 
     def listed(self, rows):
         count = 0
+        self.refresh_button.setEnabled(True)
         for item in rows:
+            # 顯示名稱只供核對，是否可選仍只採用裝置層原本的 eligible。
+            status = {
+                "device": "可選取" if item.eligible else "不支援",
+                "offline": "已離線",
+                "unauthorized": "未授權",
+            }
             self.targets.addItem(
-                f"{item.serial}  ·  {item.state}", item.serial if item.eligible else None
+                f"{item.serial}  ·  {status.get(item.state, item.state)}",
+                item.serial if item.eligible else None,
             )
             if not item.eligible:
                 self.targets.model().item(self.targets.count() - 1).setEnabled(False)
             count += int(item.eligible)
-        self.info.setText(
-            f"{count} 台可用" if count else "找不到裝置。請開啟雷電及本機 ADB 後重新整理。"
-        )
+        self.targets.setEnabled(bool(rows))
+        self._highlight(None if count else self.refresh_button)
+        self.info.setText(f"{count} 台可用，請選擇要核對的裝置。" if count else "尚未找到執行中的雷電")
+        self.hint.setText("確認已啟動雷電與本機 ADB，再按「重新整理」。")
+        self.hint.setVisible(not count)
 
     def fetch(self):
         self.invalidate()
         serial, path = self.targets.currentData(), self.paths.currentText().strip()
-        self.confirm.setEnabled(False)
-        self.package.clear()
-        self.preview.show_frame(None)
+        self._reset_preview()
         if not serial:
+            self.info.setText("請選擇要核對的裝置。")
             return
+        self._highlight(None)
         self.info.setText("正在擷取最新畫面…")
 
         def read():
             device = Adb(path, serial)
             return device, device.capture()
 
-        self.jobs.submit(read, self.show_result, self.info.setText)
+        self.jobs.submit(read, self.show_result, self.failed)
 
     def show_result(self, result):
         self.device, self.frame = result
@@ -121,4 +191,6 @@ class Connection(QDialog):
         w, h = self.frame.size
         self.info.setText(f"{w} × {h} px　請核對遊戲畫面與套件。")
         self.package.setText(self.frame.package)
+        self.package.show()
         self.confirm.setEnabled(True)
+        self._highlight(self.confirm)
