@@ -551,7 +551,7 @@ class Editor(QDialog):
         self.name = QLineEdit(p.name)
         self.name.setPlaceholderText("關卡或隊伍名稱")
         self.package = QLineEdit(p.package)
-        self.package.setPlaceholderText("連接雷電後自動帶入")
+        self.package.setPlaceholderText("連接模擬器後自動帶入")
         self.entry = _combo({"TURN_READY": "戰鬥中", "QUEST_LIST": "關卡清單"})
         self.entry.setToolTip("第一次可從戰鬥中開始。若從清單開始，請先開啟指定關卡清單。")
         _choose(self.entry, p.start)
@@ -1401,11 +1401,11 @@ class Editor(QDialog):
         self._connected = connected
         self._sample_controls()
         for button, tip in (
-            (self.capture, "擷取雷電當前畫面"),
+            (self.capture, "擷取模擬器目前畫面"),
             (self.burst, "連續擷取約 5 秒，樣本只保留在記憶體。"),
         ):
             button.setEnabled(connected)
-            button.setToolTip(tip if connected else "請先從主畫面連接雷電。")
+            button.setToolTip(tip if connected else "請先從主畫面連接模擬器。")
 
     def _toggle_burst(self):
         if self._burst_end:
@@ -1469,7 +1469,7 @@ class Editor(QDialog):
         try:
             if not package or self.profile.package and package != self.profile.package:
                 raise ValueError("擷取的前景與設定不一致。請回主畫面核對裝置和套件。")
-            self._append(image, "雷電截圖")
+            self._append(image, "模擬器截圖")
             if not self.profile.package:
                 self.package.setText(package)
             self._show_index(len(self._frames) - 1)

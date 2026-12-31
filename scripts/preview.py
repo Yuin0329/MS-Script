@@ -206,7 +206,8 @@ def take_pages(app, target, width, height, full=True):
             link.show()
             wait_for(lambda: link.paths.count() > 0)
             link.refresh()
-            wait_for(lambda: "雷電" in link.info.text())
+            # 等待空清單的非同步回應，舊版與新版使用不同的名稱。
+            wait_for(lambda: link.info.text().startswith("尚未找到"))
             capture(link, "connection")
             link.close()
     empty = Editor()

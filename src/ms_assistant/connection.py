@@ -13,6 +13,9 @@ from .device import Adb, devices, discover
 from .style import Choice
 from .widgets import Async, button, dialog_layout, row, text
 
+# 首頁、工作台和連線視窗都使用相同入口名稱，不以裝置廠牌判定連線資格。
+CONNECT_TITLE = "連接模擬器"
+
 
 class Connection(QDialog):
     def __init__(self, parent=None):
@@ -20,8 +23,8 @@ class Connection(QDialog):
         self.resize(856, 552)
         self.jobs = Async(self)
         self.device = self.frame = None
-        outer = dialog_layout(self, "連接雷電", text("唯讀核對", "sub"))
-        self.setWindowTitle("連接雷電  ·  唯讀核對")
+        outer = dialog_layout(self, CONNECT_TITLE, text("唯讀核對", "sub"))
+        self.setWindowTitle(f"{CONNECT_TITLE}  ·  唯讀核對")
         layout = QHBoxLayout()
         layout.setSpacing(24)
         outer.addLayout(layout, 1)
@@ -43,12 +46,12 @@ class Connection(QDialog):
         self._field(side, self.paths, self.browse_button)
         side.addSpacing(6)
         self.targets = Choice()
-        self.targets.setAccessibleName("雷電裝置")
+        self.targets.setAccessibleName("本機模擬器")
         self.targets.setMinimumWidth(210)
         self.targets.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
-        side.addLayout(row(text("02", "folio"), text("雷電裝置", "section"), None))
+        side.addLayout(row(text("02", "folio"), text("本機模擬器", "section"), None))
         self.refresh_button = button("重新整理", self.refresh)
         self._field(side, self.targets, self.refresh_button)
         side.addSpacing(4)
@@ -127,7 +130,7 @@ class Connection(QDialog):
             self.info.setText("確認路徑後按「重新整理」。")
         else:
             self.info.setText("未找到 ADB")
-            self.hint.setText("請瀏覽雷電安裝資料夾或 Android Platform Tools。")
+            self.hint.setText("請選擇 Android SDK Platform-Tools 或模擬器內的 adb.exe。")
             self.hint.show()
 
     def browse(self):
@@ -165,8 +168,15 @@ class Connection(QDialog):
             count += int(item.eligible)
         self.targets.setEnabled(bool(rows))
         self._highlight(None if count else self.refresh_button)
-        self.info.setText(f"{count} 台可用，請選擇要核對的裝置。" if count else "尚未找到執行中的雷電")
-        self.hint.setText("確認已啟動雷電與本機 ADB，再按「重新整理」。")
+        # 清單空白和清單中只有不合資格的裝置，對應不同的排查步驟。
+        if count:
+            self.info.setText(f"{count} 台可用，請選擇要核對的裝置。")
+        elif rows:
+            self.info.setText("沒有可連接的本機模擬器")
+            self.hint.setText("請檢查裝置狀態與 ADB 授權，再按「重新整理」。")
+        else:
+            self.info.setText("尚未找到模擬器")
+            self.hint.setText("請啟動模擬器並確認本機 ADB 已連線，再按「重新整理」。")
         self.hint.setVisible(not count)
 
     def fetch(self):

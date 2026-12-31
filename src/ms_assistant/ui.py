@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from .canvas import Canvas
-from .connection import Connection
+from .connection import CONNECT_TITLE, Connection
 from .controller import Timing, label
 from .cover import Cover
 from .editor import Editor
@@ -93,7 +93,7 @@ class Dashboard(QWidget):
         self.home_items = []
         entries = [
             ("播放兩場範例", self.start_demo, "不需連接裝置，先試看兩場離線周回。"),
-            ("連接雷電", self.connect_device, "手選本機裝置，唯讀核對遊戲畫面。"),
+            (CONNECT_TITLE, self.connect_device, "選擇本機 ADB 裝置，唯讀核對遊戲畫面。"),
             ("建立關卡設定", self.edit, "匯入截圖，框選辨識特徵與拖曳範圍。"),
             ("載入設定", self.load_file, "開啟已儲存的關卡，繼續校準或回放。"),
         ]
@@ -255,7 +255,7 @@ class Dashboard(QWidget):
         actions.setContentsMargins(1, 2, 1, 22)
         actions.setSpacing(10)
         self.demo = button("再播一次", self.start_demo, "primary")
-        self.link = button("連接雷電", self.connect_device, "outline")
+        self.link = button(CONNECT_TITLE, self.connect_device, "outline")
         self.calibrate = button("建立關卡設定", self.edit)
         self.load = button("載入設定", self.load_file)
         self.more = button("更多", lambda: None)
@@ -453,7 +453,7 @@ class Dashboard(QWidget):
         self.stop.setVisible(active and self.window.tabs.count() > 1)
         for item in (self.demo, self.link, self.calibrate, self.load, self.more, self.limit):
             item.setEnabled(idle)
-        self.link.setText("切換裝置" if connected else "連接雷電")
+        self.link.setText("切換裝置" if connected else CONNECT_TITLE)
         self.calibrate.setText("編輯關卡設定" if p else "建立關卡設定")
         self.capture.setEnabled(connected and idle)
         self.observe.setEnabled(connected and idle and p is not None and bool(p.package))
@@ -659,7 +659,7 @@ class Dashboard(QWidget):
             ("上限", f"{limit} 場　最長 {self.timing.total / 60:g} 分鐘"),
             ("樣本待驗證", f"{len(p.pending())} 頁"),
         ]
-        detail = "請確認雷電仍在指定頁面且無額外消耗。普通出擊會使用體力。\n模擬器與自動操作有帳號風險，請先核對遊戲規範。"
+        detail = "請確認遊戲仍在指定頁面且無額外消耗。普通出擊會使用體力。\n模擬器與自動操作有帳號風險，請先核對遊戲規範。"
         return ReviewDialog(
             self,
             "恢復工作" if resume else "啟動前核對",

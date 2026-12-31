@@ -60,7 +60,7 @@ def test_decode_fail_closed():
 @pytest.fixture
 def binary(tmp_path):
     # 非 ASCII 與空白均需保留，所有程序建立一律由測試攔截。
-    directory = tmp_path / "雷電 模擬器"
+    directory = tmp_path / "本機 模擬器"
     directory.mkdir()
     path = directory / "adb.exe"
     path.touch()
@@ -127,6 +127,42 @@ def test_manual_select_only(binary, stub):
         with pytest.raises(DeviceError):
             Adb(binary, serial)
     assert all(args[1:] == ["devices", "-l"] for args in stub.calls)
+
+
+@pytest.mark.parametrize(
+    "serial",
+    [
+        "emulator-5554",
+        "127.0.0.1:5555",
+        "127.0.0.1:62001",
+        "127.0.0.1:62032",
+        "localhost:5557",
+        "[::1]:5559",
+    ],
+)
+def test_local_emulator_preview(binary, stub, serial):
+    """只測標準 ADB 的序號與唯讀擷取。範例埠號不作為品牌識別或自動連線依據。"""
+    stub.outputs["devices -l"] = (
+        f"List of devices attached\nemulator-5560 device transport_id:1\n{serial} device transport_id:2\n"
+    ).encode()
+    # 另有可用裝置時，截圖與前景查詢仍須綁定使用者指定的序號。
+    frame = Adb(binary, serial).capture()
+    assert (frame.serial, frame.size, frame.package) == (serial, (70, 120), "org.sample.play")
+    assert stub.calls == [
+        [binary, "devices", "-l"],
+        [binary, "-s", serial, "exec-out", "screencap", "-p"],
+        [binary, "-s", serial, "shell", "dumpsys", "window"],
+    ]
+
+
+@pytest.mark.parametrize("name", ["HD-Adb.exe", "nox_adb.exe"])
+def test_only_standard_adb_filename(tmp_path, stub, name):
+    """即使安裝目錄有其他廠商工具，也只允許選用 adb.exe。"""
+    path = tmp_path / name
+    path.touch()
+    with pytest.raises(DeviceError, match="模擬器或 Android Platform Tools"):
+        devices(str(path))
+    assert not stub.calls
 
 
 def test_bound_commands_and_disconnect(binary, stub):

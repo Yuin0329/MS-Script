@@ -34,6 +34,8 @@ def test_contents_keyboard_and_pointer(qtbot, workspace):
     """切換目錄焦點時，圖號、說明與視覺強調都須指向同一列。"""
     panel = workspace.tabs.currentWidget()
     entries = panel.home_items
+    # 兩個入口採用同一名稱，選取裝置時才依本機 ADB 狀態核對。
+    assert entries[1].text() == panel.link.text() == "連接模擬器"
     assert panel.cover.number == 1
     entries[0].setFocus(Qt.FocusReason.TabFocusReason)
     qtbot.waitUntil(entries[0].hasFocus)

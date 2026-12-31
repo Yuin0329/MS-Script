@@ -110,7 +110,7 @@ def _executable(path: str) -> str:
     # 限定使用者指定的 ADB，避免將文字欄當成命令列或批次檔執行。
     candidate = Path(path)
     if candidate.name.lower() != "adb.exe" or not candidate.is_file():
-        raise DeviceError("請指定雷電或 Android Platform Tools 的 adb.exe。")
+        raise DeviceError("請選擇模擬器或 Android Platform Tools 資料夾內的 adb.exe。")
     return str(candidate.resolve())
 
 

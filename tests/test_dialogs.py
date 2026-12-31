@@ -37,12 +37,20 @@ def test_connection_requires_fresh_selection(qtbot, monkeypatch):
     dialog = connection.Connection()
     qtbot.addWidget(dialog)
     dialog.show()
+    assert dialog.windowTitle().startswith("連接模擬器")
+    assert dialog.targets.accessibleName() == "本機模擬器"
     qtbot.waitUntil(lambda: dialog.paths.count() == 1)
     dialog.refresh_button.click()
-    qtbot.waitUntil(lambda: dialog.info.text() == "尚未找到執行中的雷電")
+    qtbot.waitUntil(lambda: dialog.info.text() == "尚未找到模擬器")
     assert not dialog.confirm.isEnabled() and not dialog.targets.isEnabled()
     assert dialog.refresh_button.isEnabled()
-    rows.extend([DeviceInfo("emulator-5556", "unauthorized"), DeviceInfo(target, "device")])
+    # 裝置存在但未授權時應說明狀態，不得顯示成完全未找到裝置。
+    rows.append(DeviceInfo("emulator-5556", "unauthorized"))
+    dialog.refresh_button.click()
+    qtbot.waitUntil(lambda: dialog.info.text() == "沒有可連接的本機模擬器")
+    assert "授權" in dialog.hint.text() and not dialog.confirm.isEnabled()
+    assert not dialog.targets.model().item(1).isEnabled()
+    rows.append(DeviceInfo(target, "device"))
     dialog.refresh_button.click()
     qtbot.waitUntil(lambda: dialog.targets.count() == 3)
     assert dialog.targets.currentData() is None
